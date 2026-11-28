@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Epic and GOG Ownership Checker for Steam
 // @namespace    https://steam-multi-ownership.local/
-// @version      6.1.0
+// @version      6.1.1
 // @author       Theodoros OhYeah (enigma9q), ChatGPT, Codex & Antigravity
 // @description  Shows cross-store game ownership on Steam, Epic, GOG, Amazon Games and GG.deals
 // @match        https://store.steampowered.com/*
@@ -2560,6 +2560,12 @@
         if (!element) return false;
 
         const popupSelectors = [
+            '#search_suggestion_contents',
+            '[role="listbox"]',
+            '[class*="suggestion"]',
+            '[class*="Suggestion"]',
+            '[class*="autocomplete"]',
+            '[class*="Autocomplete"]',
             '.store_hover',
             '.hover_box',
             '.hover_body',
@@ -3037,6 +3043,10 @@
         }
     }
 
+    function isSearchSuggestionArea(element) {
+        return !!element?.closest('#search_suggestion_contents, [role="listbox"], [class*="suggestion"], [class*="Suggestion"], [class*="autocomplete"], [class*="Autocomplete"]');
+    }
+
     function scanCrossStoreImageCards() {
         const host = location.hostname;
         let platform = '';
@@ -3053,6 +3063,7 @@
         const seenCards = new Set();
         document.querySelectorAll('a[href]').forEach(function (link) {
             if (!hrefPattern.test(new URL(link.href, location.href).pathname)) return;
+            if (isSearchSuggestionArea(link)) return;
             if (link.closest('.steam-cross-store-image-badges, .steam-cross-store-inline-badges')) return;
             const card = getStoreListingCard(link, hrefPattern);
             if (!card || seenCards.has(card)) return;
@@ -3062,33 +3073,100 @@
         });
     }
 
-    function scanCrossStoreSearchResults() {
-        const pageHost = location.hostname;
-        let gameLinks = [];
-        if (pageHost === 'gg.deals' || pageHost === 'www.gg.deals') {
-            gameLinks = [...document.querySelectorAll('a[href*="/game/"]')];
-        } else if (pageHost === 'www.gog.com' || pageHost === 'gog.com' || pageHost === 'embed.gog.com') {
-            gameLinks = [...document.querySelectorAll('a[href*="/game/"]')];
-        } else if (pageHost === 'store.epicgames.com') {
-            gameLinks = [...document.querySelectorAll('a[href*="/p/"]')];
-        } else if (pageHost === 'store.steampowered.com') {
-            gameLinks = [...document.querySelectorAll('a[href*="/app/"]')];
-        }
+    function createStorePageSyncDropdown() {
+        const wrapper = document.createElement('span');
+        wrapper.style.cssText = 'position:relative;display:inline-flex;align-items:center;';
 
-        gameLinks.forEach(function (link) {
-            if (link.closest('.steam-cross-store-inline-badges, .steam-cross-store-image-badges, .steam-platform-badges')) return;
-            const searchArea = link.closest('[class*="search"], [class*="Search"], [id*="search"], [id*="Search"], [role="listbox"]');
-            if (!searchArea) return;
-            const title = cleanCardText(link.textContent) || getCardTitleFromAttributes(link) || getTitleFromSlug(link.getAttribute('href'));
-            if (!title || title.length > 150) return;
-            addCrossStoreBadgesBesideTitle(link, title);
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.title = 'Sync libraries and view sync timestamps';
+        button.setAttribute('aria-label', button.title);
+        button.setAttribute('aria-expanded', 'false');
+        button.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:1px solid rgba(120,145,170,.55);border-radius:3px;background:rgba(70,90,115,.18);color:#79a8d8;cursor:pointer;';
+        button.innerHTML = '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" style="display:block;"><path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+        const menu = document.createElement('div');
+        menu.style.cssText = 'position:absolute;top:26px;left:0;z-index:99999;display:none;min-width:250px;padding:8px 10px;border:1px solid #4f6b7f;border-radius:5px;background:#1b2838;box-shadow:0 6px 18px rgba(0,0,0,.6);color:#e1e8ee;font:12px Arial,sans-serif;text-align:left;';
+
+        const heading = document.createElement('div');
+        heading.textContent = 'Sync to Database';
+        heading.style.cssText = 'margin-bottom:6px;color:#8f98a0;font-size:11px;font-weight:bold;letter-spacing:.5px;text-transform:uppercase;';
+        menu.appendChild(heading);
+
+        const addLink = (label, detail, href, color, background, action) => {
+            const link = document.createElement('a');
+            link.href = href;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.style.cssText = `display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;padding:6px 8px;border:1px solid #334d66;border-radius:4px;background:${background};color:#fff;text-decoration:none;`;
+            const text = document.createElement('span');
+            const title = document.createElement('span');
+            title.textContent = label;
+            title.style.cssText = `display:block;color:${color};font-weight:600;`;
+            const subtitle = document.createElement('span');
+            subtitle.textContent = detail;
+            subtitle.style.cssText = 'display:block;margin-top:2px;color:#8f98a0;font-size:10px;';
+            text.append(title, subtitle);
+            const icon = document.createElement('span');
+            icon.textContent = '↗';
+            icon.style.cssText = `margin-left:6px;color:${color};font-size:14px;`;
+            link.append(text, icon);
+            if (action) link.addEventListener('click', event => {
+                event.preventDefault();
+                action();
+            });
+            menu.appendChild(link);
+        };
+
+        addLink('Sync Steam library', `Last: ${formatSyncDate(getSteamSyncTime())} (${getSteamLibrary().length} games)`, '#', '#9bd8ff', '#1c2c39', () => startSteamLibrarySync(message => window.alert(message)));
+        const configure = document.createElement('button');
+        configure.type = 'button';
+        configure.textContent = 'Choose Steam sync method';
+        configure.style.cssText = 'margin:0 0 6px;padding:2px 0;border:0;background:none;color:#9bd8ff;font:11px Arial,sans-serif;text-decoration:underline;cursor:pointer;';
+        configure.addEventListener('click', event => {
+            event.stopPropagation();
+            openSteamSyncSettingsDialog();
         });
+        menu.appendChild(configure);
+        addLink('Update Epic Store', `Last: ${formatSyncDate(getEpicSyncTime())} (${getEpicLibrary().length} games)`, EPIC_TRANSACTIONS_URL, '#67c1f5', '#213244');
+        addLink('Update GOG Store', `Last: ${formatSyncDate(getGogSyncTime())} (${getGogLibrary().length} games)`, GOG_LIBRARY_URL, '#c499f5', '#2a203b');
+        addLink('Sync Amazon Games', `Last: ${formatSyncDate(getAmazonSyncTime())} (${getAmazonLibrary().length} games)`, getAmazonGamesCollectionUrl() || '#', '#ffd27a', '#382a17', openAmazonCollectionTab);
+        const region = document.createElement('button');
+        region.type = 'button';
+        region.textContent = `Change Amazon region (${getAmazonRegionLabel()})`;
+        region.style.cssText = 'margin-top:1px;padding:2px 0;border:0;background:none;color:#ffd27a;font:11px Arial,sans-serif;text-decoration:underline;cursor:pointer;';
+        region.addEventListener('click', event => {
+            event.stopPropagation();
+            openAmazonRegionDialog();
+        });
+        menu.appendChild(region);
+
+        button.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            const open = menu.style.display !== 'block';
+            menu.style.display = open ? 'block' : 'none';
+            button.setAttribute('aria-expanded', String(open));
+        });
+        menu.addEventListener('click', event => event.stopPropagation());
+        const closeMenu = () => {
+            menu.style.display = 'none';
+            button.setAttribute('aria-expanded', 'false');
+        };
+        document.addEventListener('click', closeMenu);
+        wrapper._steamStoreDropdownCleanup = () => document.removeEventListener('click', closeMenu);
+
+        wrapper.append(button, menu);
+        return wrapper;
     }
 
     function renderStorePageOwnedIndicator(titleElement, title) {
         if (!titleElement || !title) return false;
         const existing = titleElement.querySelector(':scope > #steam-ownership-indicator');
-        if (existing) existing.remove();
+        if (existing) {
+            existing.querySelector(':scope > span')?._steamStoreDropdownCleanup?.();
+            existing.remove();
+        }
 
         const matches = getCrossStoreMatches(title);
         let group = createCrossStoreBadgeGroup(title, matches, 'steam-store-page-owned-badges');
@@ -3106,6 +3184,7 @@
         const container = document.createElement('span');
         container.id = 'steam-ownership-indicator';
         container.style.cssText = 'display:inline-flex;align-items:center;gap:6px;margin-left:12px;padding:3px 7px;border:1px solid rgba(90,70,115,.45);border-radius:4px;background:rgba(35,25,45,.12);vertical-align:middle;font:12px Arial,sans-serif;';
+        container.appendChild(createStorePageSyncDropdown());
         const label = document.createElement('span');
         label.textContent = 'Owned:';
         label.style.cssText = 'font-weight:700;color:inherit;';
@@ -3147,7 +3226,6 @@
     }
 
     function scanStoreProductPage(platform) {
-        scanCrossStoreSearchResults();
         const isProduct = platform === 'gog' ? isGogProductPage() : isEpicProductPage();
         if (!isProduct) {
             scanCrossStoreImageCards();
@@ -3561,7 +3639,7 @@
         const processedCards = new Set();
         document.querySelectorAll('a[href*="/game/"]').forEach(function (gameLink) {
             if (gameLink.closest('.game-header-box-single, .wishlist-container')) return;
-            const searchArea = gameLink.closest('[class*="search"], [class*="Search"], [id*="search"], [id*="Search"], [role="listbox"]');
+            if (isSearchSuggestionArea(gameLink)) return;
             const title = cleanCardText(gameLink.textContent) ||
                 getCardTitleFromAttributes(gameLink) ||
                 (() => {
@@ -3574,11 +3652,6 @@
                     }
                 })();
             if (!title || title.length > 150) return;
-
-            if (searchArea) {
-                addCrossStoreBadgesBesideTitle(gameLink, title);
-                return;
-            }
 
             const cardSelector = [
                 '[data-game-title]', '[data-game-name]', '[data-container-game-id]',
