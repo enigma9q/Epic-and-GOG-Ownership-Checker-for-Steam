@@ -1,24 +1,46 @@
 # Epic and GOG Ownership Checker for Steam
 
-A Tampermonkey script that compares your game libraries and shows where you own each game.
+A Tampermonkey userscript that compares your game libraries and shows where you own each game across Steam, SteamGifts, Epic Games Store, GOG, Amazon Games and GG.deals.
+
+> **Version 6.2.0 — SteamGifts integration:** The [standalone SteamGifts Epic & GOG Ownership script](https://github.com/enigma9q/SteamGifts---Epic-and-GoG-ownership) is now integrated here. Use this single script and disable the standalone script to avoid duplicate controls and markers.
 
 ## What it does
 
 - Shows ownership badges and edition details on supported game pages and listings.
 - Lets you sync libraries from Steam, Epic, GOG, and Amazon Games.
-- Stores your library data locally in Tampermonkey.
+- Stores your library data locally in Tampermonkey, shared by all supported sites.
+- SteamGifts giveaways display EPIC and GOG thumbnail badges with exact owned titles and editions; its floating dashboard shows library counts, sync status, purchase metadata, and direct sync-page buttons.
+- Quick and full sync are available for Epic and GOG; purchase metadata is updated when the store provides it. GOG's latest order date is shown separately from the latest library title.
 - Skips live search suggestions to keep pages responsive; badges still appear on full search result listings.
 
 ## Where it works
 
-- **Steam**: game pages, search results, recommendations, and similar games.
+- **Steam**: game pages, search results, recommendations, and similar games; Steam Community game library for session sync.
+- **SteamGifts**: giveaway listings and featured giveaways with ownership markers and the EPIC / GOG dashboard.
 - **Epic Games Store and GOG**: browse listings, search results, and game pages.
 - **Amazon Games**: collection pages.
 - **GG.deals**: game pages, listings, search results, and wishlist.
 
 ## Install
 
-Install Tampermonkey, add `Epic-and-GOG-Ownership-Checker-for-Steam.user.js`, then visit any supported site. Sync controls appear on the Steam ownership menu, Epic Purchases page, GOG My Collection page, and Amazon Games collection page.
+Install Tampermonkey, then [install or update the userscript](https://raw.githubusercontent.com/enigma9q/Epic-and-GOG-Ownership-Checker-for-Steam/main/Epic-and-GOG-Ownership-Checker-for-Steam.user.js). Sync controls appear on the Steam ownership menu, Epic Purchases page, GOG My Collection page, and Amazon Games collection page.
+
+Existing users of this script retain their saved libraries and settings. The standalone SteamGifts script has separate userscript-manager storage; if you only used that version, disable it and run a Full Sync for Epic and GOG in the unified script.
+
+## Page settings
+
+Open your userscript manager's menu and select **Ownership checker — page settings**, or open **Page Settings** in the SteamGifts dashboard (also available in the store sync dropdown). Choose which of the following surfaces are enabled:
+
+- Steam Store; Steam Community library / session sync; SteamGifts giveaways
+- Epic Games Store; Epic account / purchase sync
+- GOG store; GOG account / library sync
+- Amazon Games collection; GG.deals
+
+All are enabled by default. Saving reloads the current page; reload other open tabs to apply the change. The userscript-manager settings command remains available on disabled pages so you can re-enable them. Keep the corresponding account / library sync surface enabled when updating a library.
+
+### SteamGifts
+
+Open the bottom-left **EPIC / GOG** launcher to check your shared libraries or refresh markers. The Epic and GOG account buttons open the exact store addresses directly through the userscript manager, rather than relying on SteamGifts hyperlinks. Existing cached ownership markers remain visible on SteamGifts even if the dashboard recommends an update.
 
 ## Screenshots
 
@@ -48,6 +70,6 @@ Install Tampermonkey, add `Epic-and-GOG-Ownership-Checker-for-Steam.user.js`, th
 
 Created by **Theodoros OhYeah, ChatGPT, Codex, and Antigravity**.
 
-Unofficial userscript; not affiliated with Valve, Steam, Epic Games, GOG, or Amazon.
+Unofficial userscript; not affiliated with Valve, Steam, SteamGifts, Epic Games, GOG, or Amazon.
 
 MIT License. See [LICENSE](LICENSE).

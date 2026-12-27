@@ -1,10 +1,12 @@
 // ==UserScript==
 // @name         Epic and GOG Ownership Checker for Steam
 // @namespace    https://steam-multi-ownership.local/
-// @version      6.1.1
+// @version      6.2.0
 // @author       Theodoros OhYeah (enigma9q), ChatGPT, Codex & Antigravity
-// @description  Shows cross-store game ownership on Steam, Epic, GOG, Amazon Games and GG.deals
+// @description  Shows cross-store game ownership on Steam, SteamGifts, Epic, GOG, Amazon Games and GG.deals
 // @match        https://store.steampowered.com/*
+// @match        https://www.steamgifts.com/*
+// @match        https://steamgifts.com/*
 // @match        https://steamcommunity.com/my/games/*
 // @match        https://steamcommunity.com/profiles/*/games/*
 // @match        https://steamcommunity.com/id/*/games/*
@@ -34,10 +36,13 @@
 // @grant        GM_setValue
 // @grant        GM_xmlhttpRequest
 // @grant        GM_registerMenuCommand
+// @grant        GM_openInTab
 // @connect      api.steampowered.com
 // @connect      accounts.epicgames.com
 // @connect      www.epicgames.com
 // @connect      embed.gog.com
+// @connect      www.gog.com
+// @connect      gog.com
 // @updateURL     https://raw.githubusercontent.com/enigma9q/Epic-and-GOG-Ownership-Checker-for-Steam/main/Epic-and-GOG-Ownership-Checker-for-Steam.user.js
 // @downloadURL   https://raw.githubusercontent.com/enigma9q/Epic-and-GOG-Ownership-Checker-for-Steam/main/Epic-and-GOG-Ownership-Checker-for-Steam.user.js
 // @run-at       document-idle
@@ -59,6 +64,10 @@
     const STEAM_API_KEY_KEY = 'steamOwnershipApiKey';
     const STEAM_ID_KEY = 'steamOwnershipSteamId';
     const STEAM_API_LAST_REQUEST_KEY = 'steamOwnershipApiLastRequest';
+
+    const EPIC_LAST_PURCHASE_KEY = 'epicOwnershipLastPurchase';
+    const GOG_LAST_PURCHASE_KEY = 'gogOwnershipLastPurchase';
+    const PAGE_SETTINGS_KEY = 'ownershipEnabledPages';
 
     const CACHE_DURATION = 7 * 24 * 60 * 60 * 1000;
 
@@ -144,18 +153,6 @@
         activeCardBadgeTooltip = { badge, element: tooltip };
     }
 
-    document.addEventListener('click', function (event) {
-        if (!activeCardBadgeTooltip) return;
-        if (!activeCardBadgeTooltip.badge.contains(event.target) &&
-            !activeCardBadgeTooltip.element.contains(event.target)) {
-            closeCardBadgeTooltip();
-        }
-    });
-
-    document.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape') closeCardBadgeTooltip();
-    });
-
     function isEpicPage() {
         return (
             location.hostname === 'accounts.epicgames.com' ||
@@ -203,6 +200,149 @@
             isAmazonCollectionHost(location.hostname) &&
             /^\/claims\/my-collection\/?$/.test(location.pathname)
         );
+    }
+
+
+    const PAGE_SETTINGS = [
+        ['steam', 'Steam Store'],
+        ['steamCommunity', 'Steam Community library / session sync'],
+        ['steamGifts', 'SteamGifts giveaways'],
+        ['epicStore', 'Epic Games Store'],
+        ['epicAccount', 'Epic account / purchase sync'],
+        ['gogStore', 'GOG store'],
+        ['gogAccount', 'GOG account / library sync'],
+        ['amazon', 'Amazon Games collection'],
+        ['ggDeals', 'GG.deals']
+    ];
+
+    function getPageSettings() {
+        const saved = GM_getValue(PAGE_SETTINGS_KEY, {});
+        return Object.fromEntries(PAGE_SETTINGS.map(([key]) => [key, saved?.[key] !== false]));
+    }
+
+    function isSteamGiftsPage() {
+        return /^(www\.)?steamgifts\.com$/i.test(location.hostname);
+    }
+
+    function isGogAccountPage() {
+        return isGogPage() && /^\/account(?:\/|$)/i.test(location.pathname);
+    }
+
+    function currentPageSetting() {
+        if (isSteamGiftsPage()) return 'steamGifts';
+        if (isSteamPage()) return 'steam';
+        if (isSteamCommunityGamesPage()) return 'steamCommunity';
+        if (isEpicPage()) return isEpicAccountPage() ? 'epicAccount' : 'epicStore';
+        if (isGogPage()) return isGogAccountPage() ? 'gogAccount' : 'gogStore';
+        if (isAmazonGamesPage()) return 'amazon';
+        if (isGgDealsPage()) return 'ggDeals';
+        return null;
+    }
+
+    function openPageSettings() {
+        if (!document.body || document.getElementById('ownership-page-settings')) return;
+        const overlay = document.createElement('div');
+        overlay.id = 'ownership-page-settings';
+        overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:#0009;font:14px Arial,sans-serif;color:#eee;';
+        const panel = document.createElement('div');
+        panel.setAttribute('role','dialog');
+        panel.setAttribute('aria-label','Ownership checker page settings');
+        panel.style.cssText = 'box-sizing:border-box;width:360px;max-width:94vw;max-height:90vh;overflow:auto;background:#20252c;border:1px solid #57616d;border-radius:10px;padding:18px;box-shadow:0 10px 40px #0009;';
+        const heading = document.createElement('h2');
+        heading.textContent = 'Ownership checker settings';
+        heading.style.cssText = 'color:#fff;font-size:18px;margin:0 0 12px;';
+        panel.appendChild(heading);
+        const description = document.createElement('p');
+        description.textContent = 'Choose where the script displays ownership and sync controls. Changes apply when pages reload.';
+        description.style.cssText = 'color:#ccc;margin:0 0 12px;line-height:1.4;';
+        panel.appendChild(description);
+        const current = getPageSettings(), inputs = {};
+        for (const [key,label] of PAGE_SETTINGS) {
+            const row = document.createElement('label');
+            row.style.cssText = 'display:flex;gap:10px;align-items:center;padding:8px 0;color:#eee;cursor:pointer;';
+            const input = document.createElement('input');
+            input.type = 'checkbox';
+            input.checked = current[key];
+            inputs[key] = input;
+            row.append(input, document.createTextNode(label));
+            panel.appendChild(row);
+        }
+        const actions = document.createElement('div');
+        actions.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;margin-top:12px;';
+        for (const [label,action] of [['Cancel',()=>overlay.remove()],['Save & reload',()=>{
+            GM_setValue(PAGE_SETTINGS_KEY,Object.fromEntries(PAGE_SETTINGS.map(([key])=>[key,inputs[key].checked])));
+            overlay.remove();
+            location.reload();
+        }]]) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = label;
+            button.style.cssText = 'padding:8px 12px;border:1px solid #57616d;border-radius:5px;background:#344a60;color:#fff;cursor:pointer;';
+            button.addEventListener('click',action);
+            actions.appendChild(button);
+        }
+        panel.appendChild(actions);
+        overlay.appendChild(panel);
+        overlay.addEventListener('click',event=>{if(event.target===overlay)overlay.remove();});
+        document.body.appendChild(overlay);
+    }
+
+    function openDirectTab(url) {
+        if (typeof GM_openInTab === 'function') {
+            GM_openInTab(url, { active: true, insert: true, setParent: true });
+        } else {
+            window.open(url, '_blank', 'noopener,noreferrer');
+        }
+    }
+
+    function normalizePurchaseTimestamp(value) {
+        if (!value) return 0;
+        const numeric = Number(value);
+        if (Number.isFinite(numeric) && numeric > 0) return numeric < 1e11 ? numeric * 1000 : numeric;
+        const parsed = Date.parse(value);
+        return Number.isFinite(parsed) ? parsed : 0;
+    }
+
+    function getEpicLastPurchase() { return GM_getValue(EPIC_LAST_PURCHASE_KEY, null); }
+    function getGogLastPurchase() { return GM_getValue(GOG_LAST_PURCHASE_KEY, null); }
+
+    function formatPurchaseDisplay(info) {
+        if (!info) return 'Not recorded — sync library to update';
+        const date = normalizePurchaseTimestamp(info.date);
+        const parts = [];
+        if (info.title) parts.push(info.title);
+        if (date) parts.push(new Date(date).toLocaleDateString());
+        return parts.join(' · ') || 'Not recorded — sync library to update';
+    }
+
+    function getStoredPurchaseText(platform) {
+        return platform === 'gog'
+            ? 'Latest library title / order date: ' + formatPurchaseDisplay(getGogLastPurchase())
+            : 'Last purchase: ' + formatPurchaseDisplay(getEpicLastPurchase());
+    }
+
+    function requestGogJson(url, timeout = 30000) {
+        return new Promise((resolve,reject) => GM_xmlhttpRequest({
+            method:'GET', url, anonymous:false, timeout,
+            headers:{Accept:'application/json, text/plain, */*','X-Requested-With':'XMLHttpRequest'},
+            onload(response) {
+                if (response.status < 200 || response.status >= 300) return reject(new Error('GOG HTTP ' + response.status));
+                try { resolve(JSON.parse(response.responseText)); } catch(error) { reject(error); }
+            },
+            onerror:()=>reject(new Error('GOG request failed')),
+            ontimeout:()=>reject(new Error('GOG request timed out'))
+        }));
+    }
+
+    async function fetchGogLatestOrderDate() {
+        for (const origin of ['https://embed.gog.com', 'https://www.gog.com']) {
+            try {
+                const data = await requestGogJson(origin + '/account/settings/orders/data?page=1', 7000);
+                const date = normalizePurchaseTimestamp(data?.orders?.[0]?.date);
+                if (date) return date;
+            } catch (_) { /* Optional metadata; never fail a library sync. */ }
+        }
+        return 0;
     }
 
     function getCurrentStorePlatform() {
@@ -876,6 +1016,12 @@
                     .catch(error => finished(error.message || 'Steam sync failed.'));
             }
         });
+        const pages = document.createElement('button');
+        pages.type = 'button';
+        pages.textContent = 'Ownership checker page settings';
+        pages.style.cssText = 'display:block;margin:0 0 6px;padding:2px 0;border:0;background:none;color:#9bd8ff;font:11px Arial,sans-serif;text-decoration:underline;cursor:pointer;';
+        pages.addEventListener('click', event => { event.stopPropagation(); openPageSettings(); });
+        menu.appendChild(pages);
         const configure = document.createElement('button');
         configure.type = 'button';
         configure.textContent = 'Change sync method';
@@ -1546,6 +1692,7 @@
         const newlyFoundGames = [];
         let page = 0;
         let shouldStop = false;
+        let latestPurchase = null;
 
         function loadPage(nextPageToken) {
             page++;
@@ -1562,6 +1709,13 @@
                     if (!Array.isArray(data.orders)) {
                         if (onError) onError('Unexpected Epic response format');
                         return;
+                    }
+
+                    if (page === 1 && data.orders.length) {
+                        const first = data.orders[0];
+                        const title = first.items?.find(item => typeof item?.description === 'string')?.description?.trim();
+                        const date = normalizePurchaseTimestamp(first.orderDate || first.createdAt || first.date);
+                        if (title || date) latestPurchase = { title: title || '', date };
                     }
 
                     for (const order of data.orders) {
@@ -1583,7 +1737,7 @@
 
                             if (isSmart && existingSet.has(normalized)) {
                                 shouldStop = true;
-                                break;
+                                continue;
                             }
 
                             newlyFoundGames.push({
@@ -1592,7 +1746,6 @@
                             });
                         }
 
-                        if (shouldStop) break;
                     }
 
                     if (!shouldStop && data.nextPageToken) {
@@ -1626,6 +1779,7 @@
 
                     GM_setValue(EPIC_LIBRARY_KEY, finalLibrary);
                     GM_setValue(EPIC_SYNC_TIME_KEY, Date.now());
+                    if (latestPurchase) GM_setValue(EPIC_LAST_PURCHASE_KEY, latestPurchase);
 
                     console.log(
                         '[Steam → Epic] Sync complete:',
@@ -1647,68 +1801,20 @@
         loadPage('');
     }
 
-    function fetchGogPage(page) {
+    async function fetchGogPage(page) {
         const params = new URLSearchParams({
-            mediaType: '1',
-            page: String(page),
-            sortBy: 'date_purchased',
-            hiddenFlag: '0',
-            isUpdated: '0',
-            hasHiddenProducts: 'false'
+            mediaType:'1', page:String(page), sortBy:'date_purchased',
+            hiddenFlag:'0', isUpdated:'0', hasHiddenProducts:'false'
         });
-
-        const url =
-            GOG_API_URL +
-            '?' +
-            params.toString();
-
-        return new Promise(function (resolve, reject) {
-            GM_xmlhttpRequest({
-                method: 'GET',
-                url: url,
-                anonymous: false,
-                cookie: true,
-                timeout: 30000,
-
-                headers: {
-                    'Accept': 'application/json',
-                    'X-Requested-With': 'XMLHttpRequest'
-                },
-
-                onload: function (response) {
-                    if (
-                        response.status < 200 ||
-                        response.status >= 300
-                    ) {
-                        reject(
-                            new Error(
-                                `GOG returned HTTP ${response.status}`
-                            )
-                        );
-                        return;
-                    }
-
-                    try {
-                        const data = JSON.parse(response.responseText);
-                        resolve(data);
-                    } catch (error) {
-                        reject(
-                            new Error(
-                                'GOG returned an invalid response.'
-                            )
-                        );
-                    }
-                },
-
-                onerror: function () {
-                    reject(new Error('Could not connect to GOG.'));
-                },
-
-                ontimeout: function () {
-                    reject(new Error('GOG request timed out.'));
-                }
-            });
-        });
+        let lastError;
+        for (const endpoint of [GOG_API_URL,'https://www.gog.com/account/getFilteredProducts']) {
+            try {
+                const data = await requestGogJson(endpoint + '?' + params.toString());
+                if (Array.isArray(data?.products)) return data;
+                throw new Error('Invalid GOG library response');
+            } catch (error) { lastError = error; }
+        }
+        throw lastError;
     }
 
     async function fetchGogGames(updateProgress, isFullSync) {
@@ -1729,6 +1835,7 @@
             throw new Error('GOG did not return a valid game library.');
         }
 
+        const latestTitle = firstPage.products.find(p => p && p.isMovie !== true && p.isGame !== false && typeof p.title === 'string')?.title?.trim() || '';
         const products = [];
         let hitExisting = false;
 
@@ -1740,7 +1847,7 @@
 
             if (isSmart && existingSet.has(norm)) {
                 hitExisting = true;
-                break;
+                continue;
             }
             products.push(product);
         }
@@ -1764,7 +1871,7 @@
 
                         if (isSmart && existingSet.has(norm)) {
                             hitExisting = true;
-                            break;
+                            continue;
                         }
                         products.push(product);
                     }
@@ -1774,7 +1881,7 @@
             }
         }
 
-        return { products, isSmart };
+        return { products, isSmart, latestTitle };
     }
 
     function extractGogLibrary(products) {
@@ -1835,7 +1942,7 @@
 
         updateProgress('Downloading GOG library...');
 
-        const { products, isSmart } =
+        const { products, isSmart, latestTitle } =
             await fetchGogGames(updateProgress, isFullSync);
 
         const newlyExtracted = extractGogLibrary(products);
@@ -1873,6 +1980,10 @@
 
         await GM_setValue(GOG_LIBRARY_KEY, library);
         await GM_setValue(GOG_SYNC_TIME_KEY, Date.now());
+        if (latestTitle) {
+            const date = await fetchGogLatestOrderDate();
+            GM_setValue(GOG_LAST_PURCHASE_KEY, { title: latestTitle, date });
+        }
 
         console.log(
             `[Steam → GOG] Sync complete: ${library.length} titles`
@@ -3774,7 +3885,7 @@
         const triggerBtn = document.createElement('button');
         triggerBtn.id = 'steam-epic-sync-trigger';
         triggerBtn.type = 'button';
-        triggerBtn.textContent = 'Sync to Steam';
+        triggerBtn.textContent = 'Sync ownership library';
         triggerBtn.style.cssText = `
             background: #0b76e0;
             color: #ffffff;
@@ -3968,7 +4079,7 @@
             ownedInfo.textContent = `Owned titles: ${library.length}`;
 
             if (library.length > 0 && library[0] && library[0].original) {
-                lastPurchaseInfo.textContent = `Last purchase: ${library[0].original}`;
+                lastPurchaseInfo.textContent = getStoredPurchaseText('epic');
                 lastPurchaseInfo.style.display = 'block';
             } else {
                 lastPurchaseInfo.style.display = 'none';
@@ -3999,7 +4110,7 @@
                         }
                         ownedInfo.textContent = `Owned titles: ${library.length}`;
                         if (library.length > 0 && library[0] && library[0].original) {
-                            lastPurchaseInfo.textContent = `Last purchase: ${library[0].original}`;
+                            lastPurchaseInfo.textContent = getStoredPurchaseText('epic');
                             lastPurchaseInfo.style.display = 'block';
                         }
                         lastSyncInfo.textContent = `Last sync: ${formatExactSyncDate(Date.now())}`;
@@ -4126,7 +4237,7 @@
         const triggerBtn = document.createElement('button');
         triggerBtn.id = 'steam-gog-sync-trigger';
         triggerBtn.type = 'button';
-        triggerBtn.textContent = 'Sync to Steam';
+        triggerBtn.textContent = 'Sync ownership library';
         triggerBtn.style.cssText = `
             background: #7a35d9;
             color: #ffffff;
@@ -4320,7 +4431,7 @@
             ownedInfo.textContent = `Owned titles: ${library.length}`;
 
             if (library.length > 0 && library[0] && library[0].original) {
-                lastPurchaseInfo.textContent = `Last purchase: ${library[0].original}`;
+                lastPurchaseInfo.textContent = getStoredPurchaseText('gog');
                 lastPurchaseInfo.style.display = 'block';
             } else {
                 lastPurchaseInfo.style.display = 'none';
@@ -4352,7 +4463,7 @@
                 }
                 ownedInfo.textContent = `Owned titles: ${res.library.length}`;
                 if (res.library.length > 0 && res.library[0] && res.library[0].original) {
-                    lastPurchaseInfo.textContent = `Last purchase: ${res.library[0].original}`;
+                    lastPurchaseInfo.textContent = getStoredPurchaseText('gog');
                     lastPurchaseInfo.style.display = 'block';
                 }
                 lastSyncInfo.textContent = `Last sync: ${formatExactSyncDate(Date.now())}`;
@@ -4414,6 +4525,292 @@
         }
     }
 
+    function injectSteamGiftsCSS() {
+        if (document.getElementById('steamgifts-ownership-css')) return;
+        const style = document.createElement('style');
+        style.id = 'steamgifts-ownership-css';
+        style.textContent = `
+            #steamgifts-ownership-launcher { position: fixed; left: 10px; bottom: 55px; z-index: 999999; height: 34px; padding: 0 10px; border: 1px solid rgba(255,255,255,.16); border-radius: 6px; background: rgba(18,21,24,.97); color: #fff; box-shadow: 0 3px 12px rgba(0,0,0,.55); font: 800 10px Arial, Helvetica, sans-serif; cursor: pointer; }
+            #steamgifts-ownership-launcher.sg-launcher-hidden { display: none; }
+            .sg-launcher-epic { color: #4da9ed; }
+            .sg-launcher-separator { margin: 0 3px; color: #777; }
+            .sg-launcher-gog { color: #9a73e8; }
+            #steamgifts-ownership-panel { position: fixed; left: 8px; bottom: 55px; width: 300px; max-width: calc(100vw - 16px); max-height: calc(100vh - 65px); overflow-y: auto; z-index: 999999; box-sizing: border-box; padding: 14px; background: rgba(18,21,24,.98); color: #e8e8e8; border: 1px solid rgba(255,255,255,.12); border-radius: 7px; box-shadow: 0 6px 25px rgba(0,0,0,.55); font: 12px Arial, Helvetica, sans-serif; }
+            #steamgifts-ownership-panel.sg-panel-hidden { display: none; }
+            .sg-panel-header { display: flex; align-items: center; justify-content: space-between; font-size: 15px; font-weight: 700; }
+            #sg-panel-close { width: 24px; height: 24px; padding: 0; border: 0; background: transparent; color: #aaa; font-size: 21px; cursor: pointer; }
+            .sg-divider { height: 1px; margin: 10px 0; background: rgba(255,255,255,.10); }
+            .sg-store-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 13px; font-weight: 700; }
+            .sg-badge { padding: 4px 7px; border-radius: 4px; color: #fff; font-size: 9px; font-weight: 800; }
+            .sg-badge.epic { background: #1685dc; }
+            .sg-badge.gog { background: #7045d6; }
+            .sg-status { margin-bottom: 3px; font-weight: 600; font-size: 11px; }
+            .sg-status.loaded { color: #62d84e; }
+            .sg-status.old { color: #ffb454; }
+            .sg-status.none { color: #aaa; }
+            .sg-count { color: #8bdc68; font-size: 12px; font-weight: 600; }
+            .sg-purchase-info { margin-top: 3px; color: #e1b46a; font-size: 10px; line-height: 1.3; overflow-wrap: anywhere; }
+            .sg-time { min-height: 14px; margin: 2px 0 6px; color: #858d95; font-size: 9px; }
+            .sg-link-button { display: block; width: 100%; min-height: 32px; padding: 6px 10px; margin-top: 6px; box-sizing: border-box; border: 1px solid rgba(255,255,255,.10); border-radius: 4px; color: #fff; font-size: 11px; font-weight: 600; text-align: center; text-decoration: none !important; cursor: pointer; }
+            .sg-link-button.epic { background: #147fd2; }
+            .sg-link-button.gog { background: #7045d6; }
+            .sg-link-button.refresh { background: #343a40; }
+            .sg-link-button:hover { filter: brightness(1.12); }
+            .sg-ownership-markers { position: absolute; left: 5px; bottom: 5px; z-index: 999; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; pointer-events: none; }
+            .sg-ownership-marker { display: inline-flex; align-items: center; justify-content: center; min-width: 42px; height: 21px; padding: 0 6px; box-sizing: border-box; border-radius: 4px; color: #fff; font: 800 10px Arial, Helvetica, sans-serif; text-shadow: 0 1px 2px rgba(0,0,0,.8); box-shadow: 0 1px 4px rgba(0,0,0,.6); pointer-events: auto; cursor: default; }
+            .sg-ownership-marker.epic { background: rgba(22,133,220,.95); }
+            .sg-ownership-marker.gog { background: rgba(112,69,214,.95); }
+        `;
+        document.head.appendChild(style);
+    }
+
+    function createSteamGiftsPanel() {
+        if (document.getElementById('steamgifts-ownership-panel')) return;
+        const launcher = document.createElement('button');
+        launcher.id = 'steamgifts-ownership-launcher';
+        launcher.type = 'button';
+        launcher.innerHTML = '<span class="sg-launcher-epic">EPIC</span><span class="sg-launcher-separator">/</span><span class="sg-launcher-gog">GOG</span>';
+        document.body.appendChild(launcher);
+        const panel = document.createElement('div');
+        panel.id = 'steamgifts-ownership-panel';
+        panel.classList.add('sg-panel-hidden');
+        panel.innerHTML = `
+            <div class="sg-panel-header"><span>Epic / GOG Ownership</span><button id="sg-panel-close" type="button">×</button></div>
+            <div class="sg-divider"></div>
+            <div class="sg-store">
+                <div class="sg-store-header"><span>Epic Games Store</span><span class="sg-badge epic">EPIC</span></div>
+                <div id="sg-epic-status" class="sg-status">—</div>
+                <div id="sg-epic-count" class="sg-count">—</div>
+                <div id="sg-epic-purchase" class="sg-purchase-info">—</div>
+                <div id="sg-epic-time" class="sg-time">—</div>
+                <button id="sg-open-epic-sync" class="sg-link-button epic" type="button">Open Epic Sync Page</button>
+            </div>
+            <div class="sg-divider"></div>
+            <div class="sg-store">
+                <div class="sg-store-header"><span>GOG.com</span><span class="sg-badge gog">GOG</span></div>
+                <div id="sg-gog-status" class="sg-status">—</div>
+                <div id="sg-gog-count" class="sg-count">—</div>
+                <div id="sg-gog-purchase" class="sg-purchase-info">—</div>
+                <div id="sg-gog-time" class="sg-time">—</div>
+                <button id="sg-open-gog-sync" class="sg-link-button gog" type="button">Open GOG Sync Page</button>
+            </div>
+            <div class="sg-divider"></div>
+            <button id="sg-refresh-markers" type="button" class="sg-link-button refresh">Refresh Markers</button>
+            <button id="sg-page-settings" type="button" class="sg-link-button refresh">Page Settings</button>
+        `;
+        document.body.appendChild(panel);
+        function openPanel() {
+            panel.classList.remove('sg-panel-hidden');
+            launcher.classList.add('sg-launcher-hidden');
+            updateSteamGiftsPanel();
+        }
+        launcher.addEventListener('click', openPanel);
+        panel.querySelector('#sg-open-gog-sync').addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); openDirectTab(GOG_LIBRARY_URL); });
+        panel.querySelector('#sg-open-epic-sync').addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); openDirectTab(EPIC_TRANSACTIONS_URL); });
+        panel.querySelector('#sg-page-settings').addEventListener('click', openPageSettings);
+        document.getElementById('sg-panel-close').addEventListener('click', () => {
+            panel.classList.add('sg-panel-hidden');
+            launcher.classList.remove('sg-launcher-hidden');
+        });
+        document.getElementById('sg-refresh-markers').addEventListener('click', () => {
+            scanGiveaways();
+            updateSteamGiftsPanel();
+        });
+        updateSteamGiftsPanel();
+    }
+
+    function updateSteamGiftsPanel() {
+        const epicStatus = document.getElementById('sg-epic-status');
+        const epicCount = document.getElementById('sg-epic-count');
+        const epicPurchase = document.getElementById('sg-epic-purchase');
+        const epicTime = document.getElementById('sg-epic-time');
+
+        const gogStatus = document.getElementById('sg-gog-status');
+        const gogCount = document.getElementById('sg-gog-count');
+        const gogPurchase = document.getElementById('sg-gog-purchase');
+        const gogTime = document.getElementById('sg-gog-time');
+
+        if (!epicStatus || !gogStatus) return;
+
+        const epicLibrary = getEpicLibrary();
+        const epicSyncTime = getEpicSyncTime();
+        const epicLastPurchase = getEpicLastPurchase();
+
+        if (epicLibrary.length && epicSyncTime) {
+            const current = Date.now() - epicSyncTime <= CACHE_DURATION;
+            epicStatus.textContent = current ? '✓ Loaded' : 'Needs updating';
+            epicStatus.className = current ? 'sg-status loaded' : 'sg-status old';
+            epicCount.textContent = `${epicLibrary.length} titles`;
+            if (epicPurchase) epicPurchase.textContent = `Last purchase: ${formatPurchaseDisplay(epicLastPurchase)}`;
+            epicTime.textContent = `Updated: ${formatSyncDate(epicSyncTime)}`;
+        } else {
+            epicStatus.textContent = 'Not synced';
+            epicStatus.className = 'sg-status none';
+            epicCount.textContent = 'No library loaded';
+            if (epicPurchase) epicPurchase.textContent = '';
+            epicTime.textContent = '';
+        }
+
+        const gogLibrary = getGogLibrary();
+        const gogSyncTime = getGogSyncTime();
+        const gogLastPurchase = getGogLastPurchase();
+
+        if (gogLibrary.length && gogSyncTime) {
+            const current = Date.now() - gogSyncTime <= CACHE_DURATION;
+            gogStatus.textContent = current ? '✓ Loaded' : 'Needs updating';
+            gogStatus.className = current ? 'sg-status loaded' : 'sg-status old';
+            gogCount.textContent = `${gogLibrary.length} titles`;
+            if (gogPurchase) gogPurchase.textContent = `Latest library title / order date: ${formatPurchaseDisplay(gogLastPurchase)}`;
+            gogTime.textContent = `Updated: ${formatSyncDate(gogSyncTime)}`;
+        } else {
+            gogStatus.textContent = 'Not synced';
+            gogStatus.className = 'sg-status none';
+            gogCount.textContent = 'No library loaded';
+            if (gogPurchase) gogPurchase.textContent = '';
+            gogTime.textContent = '';
+        }
+    }
+
+    function getGiveaways() {
+        const giveaways = [];
+        const seen = new Set();
+        document.querySelectorAll('a[href*="/giveaway/"]').forEach(link => {
+            const giveaway = link.closest('.giveaway__row-inner-wrap') || link.closest('.giveaway__row-outer-wrap') || link.closest('.giveaway__row') || link.closest('.featured__inner-wrap');
+            if (!giveaway || seen.has(giveaway)) return;
+            seen.add(giveaway);
+            giveaways.push(giveaway);
+        });
+        const featured = document.querySelector('.featured__inner-wrap');
+        if (featured && !seen.has(featured)) {
+            seen.add(featured);
+            giveaways.push(featured);
+        }
+        return giveaways;
+    }
+
+    function getGiveawayTitle(giveaway) {
+        const element = giveaway.querySelector('.giveaway__heading__name') || giveaway.querySelector('.giveaway__heading a') || giveaway.querySelector('.featured__heading__medium') || giveaway.querySelector('.featured__heading a');
+        return element ? element.textContent.replace(/\s+/g, ' ').trim() : '';
+    }
+
+    function getGiveawayImage(giveaway) {
+        const imageContainer = giveaway.querySelector('.giveaway__column--image') || giveaway.querySelector('.giveaway__column__image') || giveaway.querySelector('.giveaway_image') || giveaway.querySelector('.giveaway_image_thumbnail') || giveaway.querySelector('.global__image-outer-wrap--game-medium') || giveaway.querySelector('.global__image-outer-wrap--game-large');
+        if (!imageContainer) return null;
+        const image = imageContainer.querySelector('img');
+        return { image: image || imageContainer, container: imageContainer };
+    }
+
+    function addMarkers(giveaway, imageData, epicMatches, gogMatches) {
+        const existing = giveaway.querySelector('.sg-ownership-markers');
+
+        const epicList = Array.isArray(epicMatches) ? epicMatches : (epicMatches ? [{ original: epicMatches }] : []);
+        const gogList = Array.isArray(gogMatches) ? gogMatches : (gogMatches ? [{ original: gogMatches }] : []);
+
+        if (epicList.length === 0 && gogList.length === 0) { existing?.remove(); return; }
+        if (!imageData || !imageData.container) return;
+        const container = imageData.container;
+        const signature = JSON.stringify([epicList,gogList]);
+        if (existing?.parentElement === container && existing.dataset.signature === signature) return;
+        existing?.remove();
+        if (getComputedStyle(container).position === 'static') container.style.position = 'relative';
+
+        const markers = document.createElement('div');
+        markers.className = 'sg-ownership-markers';
+        markers.dataset.signature = signature;
+
+        if (epicList.length > 0) {
+            const marker = document.createElement('span');
+            marker.className = 'sg-ownership-marker epic';
+            marker.textContent = 'EPIC';
+            const epicDesc = epicList.map(m => m.original + (m.edition ? ` [${m.edition}]` : '')).join(', ');
+            marker.title = `Owned on Epic: ${epicDesc}`;
+            markers.appendChild(marker);
+        }
+        if (gogList.length > 0) {
+            const marker = document.createElement('span');
+            marker.className = 'sg-ownership-marker gog';
+            marker.textContent = 'GOG';
+            const gogDesc = gogList.map(m => m.original + (m.edition ? ` [${m.edition}]` : '')).join(', ');
+            marker.title = `Owned on GOG: ${gogDesc}`;
+            markers.appendChild(marker);
+        }
+        container.appendChild(markers);
+    }
+
+    function scanGiveaways() {
+        if (!isSteamGiftsPage()) return;
+        const epicLibrary = getEpicLibrary();
+        const gogLibrary = getGogLibrary();
+        // Existing libraries remain usable when their sync timestamp expires.
+        for (const giveaway of getGiveaways()) {
+            const title = getGiveawayTitle(giveaway);
+            if (!title) { giveaway.querySelector('.sg-ownership-markers')?.remove(); continue; }
+            const imageData = getGiveawayImage(giveaway);
+            if (!imageData) { giveaway.querySelector('.sg-ownership-markers')?.remove(); continue; }
+            const normalized = getComparisonTitle(title);
+            const epicMatches = findLibraryMatches(epicLibrary, normalized);
+            const gogMatches = findLibraryMatches(gogLibrary, normalized);
+            addMarkers(giveaway, imageData, epicMatches, gogMatches);
+        }
+    }
+
+    function observeSteamGifts() {
+        let timer = null;
+        const scheduleScan = () => {
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(() => {
+                timer = null;
+                scanGiveaways();
+                updateSteamGiftsPanel();
+            }, 300);
+        };
+        scanGiveaways();
+        if (!document.body) return;
+        const observer = new MutationObserver(mutations => {
+            for (const mutation of mutations) {
+                if ([...mutation.addedNodes].some(node => node.nodeType === 1 && !node.closest?.('#steamgifts-ownership-panel, #steamgifts-ownership-launcher, .sg-ownership-markers, #ownership-page-settings'))) {
+                    scheduleScan();
+                    break;
+                }
+            }
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+        setTimeout(scanGiveaways, 1000);
+        setTimeout(scanGiveaways, 2500);
+    }
+
+    function startSteamGifts() {
+        injectSteamGiftsCSS();
+        createSteamGiftsPanel();
+        observeSteamGifts();
+        window.addEventListener('focus', () => {
+            setTimeout(() => {
+                scanGiveaways();
+                updateSteamGiftsPanel();
+            }, 300);
+        });
+    }
+
+
+    if (typeof GM_registerMenuCommand === 'function') {
+        GM_registerMenuCommand('Ownership checker — page settings', openPageSettings);
+    }
+
+    const enabledPage = currentPageSetting();
+    if (!enabledPage || !getPageSettings()[enabledPage]) return;
+
+    document.addEventListener('click', function (event) {
+        if (!activeCardBadgeTooltip) return;
+        if (!activeCardBadgeTooltip.badge.contains(event.target) &&
+            !activeCardBadgeTooltip.element.contains(event.target)) {
+            closeCardBadgeTooltip();
+        }
+    });
+
+    document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') closeCardBadgeTooltip();
+    });
+
     registerAmazonRegionMenuCommand();
     registerSteamSyncMenuCommands();
 
@@ -4422,7 +4819,10 @@
         location.href
     );
 
-    if (isEpicPage() && isEpicAccountPage()) {
+    if (isSteamGiftsPage()) {
+        if (document.body) startSteamGifts();
+        else window.addEventListener('DOMContentLoaded', startSteamGifts, { once: true });
+    } else if (isEpicPage() && isEpicAccountPage()) {
         const initEpic = function () {
             createEpicSyncUI();
             const observer = new MutationObserver(function () {
@@ -4446,10 +4846,9 @@
         if (document.body) initEpicStore();
         else window.addEventListener('DOMContentLoaded', initEpicStore, { once: true });
 
-    } else if (isGogPage() && !isGogProductPage()) {
+    } else if (isGogAccountPage()) {
         const initGog = function () {
             createGogSyncUI();
-            observeStoreProductPage('gog');
             const observer = new MutationObserver(function () {
                 if (!document.getElementById('steam-gog-sync-wrapper')) {
                     createGogSyncUI();
