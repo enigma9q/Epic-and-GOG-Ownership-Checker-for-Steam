@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Epic and GOG Ownership Checker for Steam
 // @namespace    https://steam-multi-ownership.local/
-// @version      6.2.0
+// @version      6.2.3
 // @author       Theodoros OhYeah (enigma9q), ChatGPT, Codex & Antigravity
 // @description  Shows cross-store game ownership on Steam, SteamGifts, Epic, GOG, Amazon Games and GG.deals
 // @match        https://store.steampowered.com/*
@@ -52,6 +52,8 @@
     'use strict';
 
     const EPIC_LIBRARY_KEY = 'epicOwnershipLibrary';
+    const EPIC_SUPPLEMENTAL_KEY = 'epicOwnershipSupplementalLibrary';
+    const EPIC_REDEMPTIONS_URL = 'https://accounts.epicgames.com/account/transactions/code-redemptions';
     const EPIC_SYNC_TIME_KEY = 'epicOwnershipSyncTime';
     const GOG_LIBRARY_KEY = 'gogOwnershipLibrary';
     const GOG_SYNC_TIME_KEY = 'gogOwnershipSyncTime';
@@ -203,17 +205,19 @@
     }
 
 
-    const PAGE_SETTINGS = [
-        ['steam', 'Steam Store'],
-        ['steamCommunity', 'Steam Community library / session sync'],
-        ['steamGifts', 'SteamGifts giveaways'],
-        ['epicStore', 'Epic Games Store'],
-        ['epicAccount', 'Epic account / purchase sync'],
-        ['gogStore', 'GOG store'],
-        ['gogAccount', 'GOG account / library sync'],
-        ['amazon', 'Amazon Games collection'],
-        ['ggDeals', 'GG.deals']
+    const PAGE_SETTINGS_GROUPS = [
+        { title: 'Appearance', items: [['showOwnedLabel', 'Show “Owned:” text next to store badges']] },
+        { title: 'Storefronts & giveaways', items: [
+            ['steam', 'Steam Store'], ['steamGifts', 'SteamGifts giveaways'],
+            ['epicStore', 'Epic Games Store'], ['gogStore', 'GOG store'], ['ggDeals', 'GG.deals']
+        ]},
+        { title: 'Library sync & accounts', items: [
+            ['steamCommunity', 'Steam Community library / session sync'],
+            ['epicAccount', 'Epic account / purchase sync'],
+            ['gogAccount', 'GOG account / library sync'], ['amazon', 'Amazon Games collection']
+        ]}
     ];
+    const PAGE_SETTINGS = PAGE_SETTINGS_GROUPS.flatMap(group => group.items);
 
     function getPageSettings() {
         const saved = GM_getValue(PAGE_SETTINGS_KEY, {});
@@ -249,23 +253,36 @@
         panel.setAttribute('aria-label','Ownership checker page settings');
         panel.style.cssText = 'box-sizing:border-box;width:360px;max-width:94vw;max-height:90vh;overflow:auto;background:#20252c;border:1px solid #57616d;border-radius:10px;padding:18px;box-shadow:0 10px 40px #0009;';
         const heading = document.createElement('h2');
-        heading.textContent = 'Ownership checker settings';
+        heading.textContent = 'Game Ownership settings';
         heading.style.cssText = 'color:#fff;font-size:18px;margin:0 0 12px;';
         panel.appendChild(heading);
         const description = document.createElement('p');
-        description.textContent = 'Choose where the script displays ownership and sync controls. Changes apply when pages reload.';
+        description.textContent = 'Customize the ownership indicator and choose where the checker is active. Changes apply after reload.';
         description.style.cssText = 'color:#ccc;margin:0 0 12px;line-height:1.4;';
         panel.appendChild(description);
         const current = getPageSettings(), inputs = {};
-        for (const [key,label] of PAGE_SETTINGS) {
+        for (const group of PAGE_SETTINGS_GROUPS) {
+            const section = document.createElement('div');
+            section.style.cssText = 'border-top:1px solid #48525d;margin:12px 0 0;padding-top:10px;';
+            const category = document.createElement('div');
+            category.textContent = group.title;
+            category.style.cssText = 'all:initial;display:block !important;color:#9bd8ff !important;font:700 13px/1.4 Arial,sans-serif !important;margin:0 0 5px !important;text-align:left !important;';
+            section.appendChild(category);
+            for (const [key,label] of group.items) {
             const row = document.createElement('label');
-            row.style.cssText = 'display:flex;gap:10px;align-items:center;padding:8px 0;color:#eee;cursor:pointer;';
+            row.style.cssText = 'all:initial;display:grid !important;grid-template-columns:20px minmax(0,1fr) !important;gap:10px !important;align-items:center !important;padding:8px 0 !important;color:#eee !important;font:14px/1.4 Arial,sans-serif !important;text-align:left !important;cursor:pointer;';
             const input = document.createElement('input');
             input.type = 'checkbox';
+            input.style.cssText = 'all:revert;appearance:auto !important;display:block !important;box-sizing:border-box !important;width:15px !important;height:15px !important;margin:0 !important;padding:0 !important;justify-self:start !important;accent-color:#2786d6;';
             input.checked = current[key];
             inputs[key] = input;
-            row.append(input, document.createTextNode(label));
-            panel.appendChild(row);
+            const caption = document.createElement('span');
+            caption.textContent = label;
+            caption.style.cssText = 'all:initial;display:block !important;color:#eee !important;font:14px/1.4 Arial,sans-serif !important;text-align:left !important;white-space:normal !important;';
+            row.append(input, caption);
+                section.appendChild(row);
+            }
+            panel.appendChild(section);
         }
         const actions = document.createElement('div');
         actions.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;margin-top:12px;';
@@ -601,9 +618,34 @@
         return matches;
     }
 
-    function getEpicLibrary() {
+    function getEpicPurchaseLibrary() {
         const library = GM_getValue(EPIC_LIBRARY_KEY, []);
         return Array.isArray(library) ? library : [];
+    }
+
+    function getEpicSupplementalLibrary() {
+        const library = GM_getValue(EPIC_SUPPLEMENTAL_KEY, []);
+        return Array.isArray(library) ? library : [];
+    }
+
+    function mergeEpicTitles(...libraries) {
+        const unique = new Map();
+        for (const library of libraries) for (const entry of library) {
+            const original = typeof entry === 'string' ? entry : entry?.original || entry?.normalized;
+            const normalized = getLibraryKey(original);
+            if (original && normalized && !unique.has(normalized)) unique.set(normalized, { original, normalized });
+        }
+        return [...unique.values()];
+    }
+
+    function saveEpicSupplementalTitles(titles) {
+        const previous = getEpicSupplementalLibrary();
+        const merged = mergeEpicTitles(previous, titles);
+        if (merged.length !== previous.length) GM_setValue(EPIC_SUPPLEMENTAL_KEY, merged);
+    }
+
+    function getEpicLibrary() {
+        return mergeEpicTitles(getEpicPurchaseLibrary(), getEpicSupplementalLibrary());
     }
 
     function getEpicSyncTime() {
@@ -611,7 +653,7 @@
     }
 
     function isEpicCacheValid() {
-        const library = getEpicLibrary();
+        const library = getEpicPurchaseLibrary();
         const syncTime = getEpicSyncTime();
 
         return (
@@ -622,8 +664,7 @@
     }
 
     function findEpicOwnedMatches(comparisonTitle) {
-        if (!isEpicCacheValid()) return [];
-        return findLibraryMatches(getEpicLibrary(), comparisonTitle);
+        return findLibraryMatches(isEpicCacheValid() ? getEpicLibrary() : getEpicSupplementalLibrary(), comparisonTitle);
     }
 
     function findEpicOwnedTitle(normalizedTitle) {
@@ -1456,6 +1497,48 @@
         });
     }
 
+    async function findAmazonCollectionGame(title, onProgress) {
+        const comparison = getComparisonTitle(title);
+        function findVisibleTitle() {
+            return [...document.querySelectorAll('[data-a-target="accordion_entry"]')].find(entry => {
+                const heading = entry.querySelector('h3[title], h3');
+                const value = heading?.getAttribute('title') || heading?.textContent || '';
+                return value && getComparisonTitle(value) === comparison;
+            });
+        }
+        const flyout = await openAmazonPeriodMenu();
+        const periods = [...new Set([...flyout.querySelectorAll('button[data-type]')].map(button => button.dataset.type))];
+        const original = getAmazonSelectedPeriod();
+        if (!original) throw new Error('The collection period could not be determined.');
+        // Close the menu after reading it, then use existing selection and paging helpers.
+        const dropdown = document.querySelector('[data-a-target="time-window-filter-dropdown"]')?.closest('button');
+        if (dropdown && flyout.getClientRects().length) dropdown.click();
+        let found = null;
+        try {
+            for (const period of [original, ...periods.filter(value => value !== original)]) {
+                onProgress('Searching Amazon Games for “' + title + '” (' + period + ')…');
+                if (getAmazonSelectedPeriod() !== period) await selectAmazonPeriod(period);
+                else await delay(500);
+                for (let batch = 0; batch < 200; batch++) {
+                    found = findVisibleTitle();
+                    if (found) break;
+                    if (!(await loadNextAmazonBatch())) break;
+                }
+                if (found) {
+                    found.scrollIntoView({ block:'center', behavior:'smooth' });
+                    found.style.outline = '3px solid #f0a42b';
+                    found.style.outlineOffset = '-3px';
+                    onProgress('Found “' + title + '” in your Amazon Games collection.');
+                    return true;
+                }
+            }
+            onProgress('No matching collection entry found for “' + title + '”.');
+            return false;
+        } finally {
+            if (!found && getAmazonSelectedPeriod() !== original) await selectAmazonPeriod(original);
+        }
+    }
+
     function createAmazonSyncUI() {
         if (document.getElementById('steam-amazon-sync-wrapper') || !document.body) return;
 
@@ -1585,6 +1668,29 @@
         wrapper.appendChild(syncButtons);
         document.body.appendChild(wrapper);
 
+        const searchTitle = new URLSearchParams(location.hash.slice(1)).get('ownership-search');
+        if (searchTitle) {
+            quickSyncButton.disabled = true;
+            fullSyncButton.disabled = true;
+            regionButton.disabled = true;
+            status.textContent = 'Searching your Amazon Games collection…';
+            const runSearch = async () => {
+                try {
+                    // The collection is client-rendered; wait for its filter before using it.
+                    for (let attempt = 0; attempt < 30 && !document.querySelector('[data-a-target="time-window-filter-dropdown"], button[data-a-target="amazon-dropdown-header-interactable"][aria-label^="Filter by collected in"]'); attempt++) await delay(500);
+                    await findAmazonCollectionGame(searchTitle, message => { status.textContent = message; });
+                } catch (error) {
+                    status.textContent = 'Amazon search could not finish: ' + (error.message || String(error));
+                } finally {
+                    quickSyncButton.disabled = false;
+                    fullSyncButton.disabled = false;
+                    regionButton.disabled = false;
+                }
+            };
+            runSearch();
+            return;
+        }
+
         if (!getAmazonRegionOrigin()) {
             openAmazonRegionDialog(selectedOrigin => {
                 updateSavedStatus();
@@ -1685,7 +1791,7 @@
             if (options.onError) onError = options.onError;
         }
 
-        const existingLibrary = getEpicLibrary();
+        const existingLibrary = getEpicPurchaseLibrary();
         const existingSet = new Set(existingLibrary.map(getStoredLibraryKey));
         const isSmart = !isFullSync && existingSet.size > 0;
 
@@ -1788,7 +1894,7 @@
                     );
 
                     if (onSuccess) {
-                        onSuccess(finalLibrary, newlyFoundGames.length, isSmart);
+                        onSuccess(getEpicLibrary(), newlyFoundGames.length, isSmart);
                     }
                 },
                 function (error) {
@@ -1799,6 +1905,145 @@
         }
 
         loadPage('');
+    }
+
+
+    // Code-redemption history is independent of purchases. Only save visible
+    // product titles from labelled columns/fields; never save redemption codes.
+    function isEpicRedemptionsPage() {
+        return /\/account\/transactions\/code-redemptions\/?$/i.test(location.pathname);
+    }
+
+    function redemptionVisible(element) {
+        return !!element && element.getClientRects().length > 0 &&
+            getComputedStyle(element).visibility !== 'hidden';
+    }
+
+    function findEpicRedemptionTitles(root = document) {
+        const titles = new Map();
+        const titleHeader = /^(?:games?|products?|items?|offers?|name|title|description|redeemed product|redeemed item)(?:\s+(?:name|title|description))?$/i;
+        function add(value) {
+            const title = String(value || '').replace(/\s+/g, ' ').trim();
+            if (!title || title.length > 200 || !/\p{L}/u.test(title) ||
+                /^(?:code redemptions|no (?:results|redemptions|transactions)|loading|redeemed|completed|successful|pending|failed|unknown|n\/a)$/i.test(title) ||
+                /^(?:[A-Z0-9]{4,}-){2,}[A-Z0-9]{4,}$/i.test(title) ||
+                /^[A-Z0-9]{16,}$/i.test(title)) return;
+            const key = removePurchasePrefix(normalizeTitle(title));
+            if (key) titles.set(key, title);
+        }
+        for (const table of root.querySelectorAll('table, [role="table"], [role="grid"]')) {
+            if (!redemptionVisible(table)) continue;
+            const rows = [...table.querySelectorAll('tr, [role="row"]')];
+            const headers = rows.find(row => row.querySelector('th, [role="columnheader"]'));
+            if (!headers) continue;
+            const column = [...headers.querySelectorAll('th, [role="columnheader"]')].findIndex(cell =>
+                titleHeader.test(cell.textContent.trim().replace(/\s+/g, ' ')));
+            if (column < 0) continue;
+            for (const row of rows) {
+                if (row === headers || !redemptionVisible(row)) continue;
+                const cells = row.querySelectorAll('td, [role="cell"], [role="gridcell"]');
+                if (cells[column]) add(cells[column].textContent);
+            }
+        }
+        for (const element of root.querySelectorAll('[data-game-title], [data-product-title], [data-testid*="game-title" i], [data-testid*="product-title" i], [data-testid*="product-name" i], [data-testid*="item-title" i], [data-testid*="offer-title" i]')) {
+            if (!redemptionVisible(element)) continue;
+            add(element.getAttribute('data-game-title') || element.getAttribute('data-product-title') || element.textContent);
+        }
+        for (const element of root.querySelectorAll('[data-label], [data-column], [aria-label]')) {
+            if (!redemptionVisible(element) || !element.closest('main, [role="main"], table, [role="table"], [role="grid"]')) continue;
+            const label = element.getAttribute('data-label') || element.getAttribute('data-column') || element.getAttribute('aria-label') || '';
+            if (titleHeader.test(label.trim()) && !element.matches('button, a, input, th, [role="columnheader"]')) add(element.textContent);
+        }
+        // Labelled definition lists, used by responsive transaction cards.
+        for (const label of root.querySelectorAll('dt')) {
+            if (redemptionVisible(label) && titleHeader.test(label.textContent.trim()) &&
+                label.nextElementSibling?.matches('dd')) add(label.nextElementSibling.textContent);
+        }
+        return [...titles.values()];
+    }
+
+    function getEpicRedemptionNext(root = document) {
+        const candidates = [...root.querySelectorAll('button, a, [role="button"]')].filter(el => {
+            if (!redemptionVisible(el) || el.closest('[data-ownership-redemption-panel]')) return false;
+            const name = [el.getAttribute('aria-label'), el.getAttribute('title'), el.textContent]
+                .map(value => String(value || '').trim().replace(/\s+/g, ' '));
+            return el.getAttribute('rel') === 'next' ||
+                name.some(value => /^(?:next(?: page)?|load more(?: results| transactions| redemptions)?|show more(?: results| transactions| redemptions)?|go to next page)$/i.test(value));
+        });
+        if (candidates.length !== 1) return null;
+        return candidates[0];
+    }
+
+    function mountEpicRedemptionSync(panelId, label, saveTitles) {
+        if (!isEpicRedemptionsPage() || !document.body || document.getElementById(panelId)) return;
+        const panel = document.createElement('div');
+        panel.id = panelId;
+        panel.dataset.ownershipRedemptionPanel = 'true';
+        panel.style.cssText = 'position:fixed;right:16px;bottom:' + (panelId.includes('sg-') ? '146px' : '16px') + ';z-index:2147483640;width:300px;max-width:calc(100vw - 32px);box-sizing:border-box;padding:12px;border:1px solid #4f6b7f;border-radius:6px;background:#1b2838;color:#e1e8ee;font:13px/1.4 Arial,sans-serif;letter-spacing:normal;text-align:left;box-shadow:0 6px 18px #0007;';
+        const heading = document.createElement('strong');
+        heading.textContent = label;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = 'Sync code redemptions';
+        button.style.cssText = 'display:block;width:100%;margin:8px 0;padding:8px;border:1px solid #45657d;border-radius:4px;background:#263f54;color:#9bd8ff;font:600 13px/1.4 Arial,sans-serif;cursor:pointer;';
+        const status = document.createElement('div');
+        status.textContent = 'Sync the visible redemption history and follow Next or Load more when available.';
+        panel.append(heading, button, status);
+        document.body.appendChild(panel);
+        const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+        button.addEventListener('click', async () => {
+            if (document.documentElement.dataset.ownershipRedemptionScan) {
+                status.textContent = 'Another redemption scan is in progress.';
+                return;
+            }
+            document.documentElement.dataset.ownershipRedemptionScan = panelId;
+            button.disabled = true;
+            const seen = new Set();
+            const collected = new Set();
+            let pages = 0;
+            try {
+                for (let attempt = 0; attempt < 20 && !findEpicRedemptionTitles().length; attempt++) await pause(500);
+                for (let page = 0; page < 200; page++) {
+                    if (!isEpicRedemptionsPage()) throw new Error('You left the redemption page.');
+                    const titles = findEpicRedemptionTitles();
+                    const signature = JSON.stringify(titles);
+                    if (!titles.length) throw new Error('No labelled product titles were found. Wait for the list to load, then try again.');
+                    if (seen.has(signature)) throw new Error('The next page did not expose a new list.');
+                    seen.add(signature);
+                    for (const title of titles) collected.add(title);
+                    saveTitles(titles); // merge each page; an interrupted scan never deletes entries
+                    pages++;
+                    status.textContent = 'Saved ' + collected.size + ' titles across ' + pages + ' page(s)…';
+                    const next = getEpicRedemptionNext();
+                    if (!next) {
+                        status.textContent = 'Saved ' + collected.size + ' titles across ' + pages + ' page(s). If more pages exist, advance the list and click Sync again.';
+                        return;
+                    }
+                    if (next.disabled || next.getAttribute('aria-disabled') === 'true' || next.hasAttribute('disabled')) {
+                        status.textContent = 'Sync complete: ' + collected.size + ' titles across ' + pages + ' page(s).';
+                        return;
+                    }
+                    next.click();
+                    let changed = false;
+                    for (let attempt = 0; attempt < 40; attempt++) {
+                        await pause(400);
+                        const updated = findEpicRedemptionTitles();
+                        if (updated.length && JSON.stringify(updated) !== signature) {
+                            await pause(400);
+                            changed = true;
+                            break;
+                        }
+                    }
+                    if (!changed) throw new Error('The pagination control did not expose new titles. Advance manually and sync again.');
+                }
+                status.textContent = 'Saved ' + collected.size + ' titles. Page limit reached; continue manually if needed.';
+            } catch (error) {
+                status.textContent = 'Saved ' + collected.size + ' titles. ' + error.message;
+            } finally {
+                button.disabled = false;
+                delete document.documentElement.dataset.ownershipRedemptionScan;
+            }
+        });
     }
 
     async function fetchGogPage(page) {
@@ -2246,425 +2491,10 @@
      * Shows icon for store where owned, else X (or single X if not owned on both).
      * Includes a down arrow before Owned for store updater dropdown.
      */
-    function renderUnifiedOwnershipBox(steamTitle, epicOwnedTitle, gogOwnedTitle, epicMatches = [], gogMatches = [], amazonOwnedTitle = null, amazonMatches = []) {
-        const titleElement = getSteamTitleElement();
-        if (!titleElement) return false;
-
-        const existing = document.getElementById('steam-ownership-indicator');
-        if (existing) {
-            existing.remove();
-        }
-
-        titleElement.style.display = 'inline-flex';
-        titleElement.style.alignItems = 'center';
-        titleElement.style.flexWrap = 'wrap';
-
-        const hasEpic = !!epicOwnedTitle;
-        const hasGog = !!gogOwnedTitle;
-        const hasAmazon = !!amazonOwnedTitle;
-        const hasAny = hasEpic || hasGog || hasAmazon;
-
-        const container = document.createElement('span');
-        container.id = 'steam-ownership-indicator';
-        container.style.cssText = `
-            display: inline-flex;
-            align-items: center;
-            margin-left: 10px;
-            height: 26px;
-            padding: 2px 6px 2px 4px;
-            background: #171d25;
-            border: 1px solid #3d4450;
-            border-radius: 4px;
-            vertical-align: middle;
-            color: #c6d4df;
-            font-family: Arial, "Helvetica Neue", Helvetica, sans-serif;
-            font-size: 12px;
-            box-sizing: border-box;
-            position: relative;
-            user-select: none;
-            flex-shrink: 0;
-            gap: 5px;
-            z-index: 100;
-        `;
-
-        // 1. Dropdown Arrow Button before "Owned:"
-        const arrowBtn = document.createElement('button');
-        arrowBtn.type = 'button';
-        arrowBtn.title = 'Sync databases & view sync timestamps';
-        arrowBtn.innerHTML = `
-            <svg width="9" height="9" viewBox="0 0 12 12" fill="none" style="display:block;">
-                <path d="M2.5 4.5L6 8L9.5 4.5" stroke="#79a8d8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-        `;
-        arrowBtn.style.cssText = `
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            background: rgba(255, 255, 255, 0.06);
-            border: 1px solid rgba(255, 255, 255, 0.15);
-            border-radius: 3px;
-            padding: 0;
-            cursor: pointer;
-            height: 18px;
-            width: 18px;
-            box-sizing: border-box;
-            transition: background 0.15s ease, border-color 0.15s ease;
-        `;
-
-        arrowBtn.addEventListener('mouseenter', function () {
-            arrowBtn.style.background = 'rgba(255, 255, 255, 0.15)';
-            arrowBtn.style.borderColor = '#79a8d8';
-        });
-        arrowBtn.addEventListener('mouseleave', function () {
-            arrowBtn.style.background = 'rgba(255, 255, 255, 0.06)';
-            arrowBtn.style.borderColor = 'rgba(255, 255, 255, 0.15)';
-        });
-
-        // Dropdown Menu
-        const dropdownMenu = document.createElement('div');
-        dropdownMenu.style.cssText = `
-            position: absolute;
-            top: 30px;
-            left: 0;
-            background: #1b2838;
-            border: 1px solid #4f6b7f;
-            border-radius: 5px;
-            padding: 8px 10px;
-            box-shadow: 0 6px 18px rgba(0,0,0,0.6);
-            z-index: 99999;
-            display: none;
-            min-width: 250px;
-            font-size: 12px;
-            color: #e1e8ee;
-            text-align: left;
-            white-space: normal;
-        `;
-
-        const epicSyncTime = getEpicSyncTime();
-        const gogSyncTime = getGogSyncTime();
-        const amazonSyncTime = getAmazonSyncTime();
-        const epicLib = getEpicLibrary();
-        const gogLib = getGogLibrary();
-        const amazonLib = getAmazonLibrary();
-
-        dropdownMenu.innerHTML = `
-            <div style="font-weight: bold; margin-bottom: 6px; font-size: 11px; text-transform: uppercase; color: #8f98a0; letter-spacing: 0.5px;">
-                Sync to Database
-            </div>
-            <button type="button" data-a-target="steam-library-sync" style="display:flex;width:100%;align-items:center;justify-content:space-between;padding:6px 8px;margin-bottom:6px;border:1px solid #45657d;border-radius:4px;background:#1c2c39;color:#fff;text-align:left;cursor:pointer;">
-                <span><span style="display:block;font-weight:600;color:#9bd8ff;">Sync Steam library</span><span style="display:block;font-size:10px;color:#8f98a0;margin-top:2px;">Last: ${formatSyncDate(getSteamSyncTime())} (${getSteamLibrary().length} games)</span></span>
-                <span style="font-size:14px;color:#66c0f4;">↻</span>
-            </button>
-            <button type="button" data-a-target="configure-steam-sync" style="margin-bottom:6px;padding:2px 0;border:0;background:none;color:#9bd8ff;font:11px Arial,sans-serif;text-decoration:underline;cursor:pointer;">Choose Steam sync method</button>
-            <a href="${EPIC_TRANSACTIONS_URL}" target="_blank" rel="noopener noreferrer" style="
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-                padding: 6px 8px;
-                background: #213244;
-                border-radius: 4px;
-                color: #ffffff;
-                text-decoration: none;
-                margin-bottom: 6px;
-                border: 1px solid #334d66;
-            " onmouseover="this.style.background='#2a475e'" onmouseout="this.style.background='#213244'">
-                <div>
-                    <div style="font-weight: 600; color: #67c1f5;">Update Epic Store</div>
-                    <div style="font-size: 10px; color: #8f98a0; margin-top: 2px;">
-                        Last: ${formatSyncDate(epicSyncTime)} (${epicLib.length} games)
-                    </div>
-                </div>
-                <span style="font-size: 14px; margin-left: 6px; color: #79a8d8;">↗</span>
-            </a>
-            <a href="${GOG_LIBRARY_URL}" target="_blank" rel="noopener noreferrer" style="
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-                padding: 6px 8px;
-                background: #2a203b;
-                border-radius: 4px;
-                color: #ffffff;
-                text-decoration: none;
-                border: 1px solid #4c376c;
-            " onmouseover="this.style.background='#3d2c57'" onmouseout="this.style.background='#2a203b'">
-                <div>
-                    <div style="font-weight: 600; color: #c499f5;">Update GOG Store</div>
-                    <div style="font-size: 10px; color: #8f98a0; margin-top: 2px;">
-                        Last: ${formatSyncDate(gogSyncTime)} (${gogLib.length} games)
-                    </div>
-                </div>
-                <span style="font-size: 14px; margin-left: 6px; color: #b185e8;">↗</span>
-            </a>
-            <a data-a-target="amazon-region-collection-link" href="${getAmazonGamesCollectionUrl() || '#'}" target="_blank" rel="noopener noreferrer" style="
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-                padding: 6px 8px;
-                background: #382a17;
-                border-radius: 4px;
-                color: #ffffff;
-                text-decoration: none;
-                margin-top: 6px;
-                border: 1px solid #78551e;
-            ">
-                <div>
-                    <div style="font-weight: 600; color: #ffd27a;">Sync Amazon Games</div>
-                    <div style="font-size: 10px; color: #b8a98d; margin-top: 2px;">
-                        Last: ${formatSyncDate(amazonSyncTime)} (${amazonLib.length} games)
-                    </div>
-                </div>
-                <span style="font-size: 14px; margin-left: 6px; color: #ffd27a;">↗</span>
-            </a>
-            <button type="button" data-a-target="change-amazon-region" style="margin-top:5px;padding:2px 0;border:0;background:none;color:#ffd27a;font:11px Arial,sans-serif;text-decoration:underline;cursor:pointer;">
-                Change Amazon region (${getAmazonRegionLabel()})
-            </button>
-        `;
-
-        dropdownMenu.querySelector('[data-a-target="amazon-region-collection-link"]')
-            ?.addEventListener('click', function (event) {
-                event.preventDefault();
-                openAmazonCollectionTab();
-            });
-        dropdownMenu.querySelector('[data-a-target="change-amazon-region"]')
-            ?.addEventListener('click', function (event) {
-                event.preventDefault();
-                event.stopPropagation();
-                openAmazonRegionDialog();
-            });
-        dropdownMenu.querySelector('[data-a-target="steam-library-sync"]')
-            ?.addEventListener('click', function () {
-                startSteamLibrarySync(message => window.alert(message));
-            });
-        dropdownMenu.querySelector('[data-a-target="configure-steam-sync"]')
-            ?.addEventListener('click', function (event) {
-                event.preventDefault();
-                event.stopPropagation();
-                openSteamSyncSettingsDialog();
-            });
-
-        function toggleDropdown(e) {
-            e.stopPropagation();
-            const isOpen = dropdownMenu.style.display === 'block';
-            dropdownMenu.style.display = isOpen ? 'none' : 'block';
-        }
-
-        arrowBtn.addEventListener('click', toggleDropdown);
-
-        document.addEventListener('click', function (e) {
-            if (!container.contains(e.target)) {
-                dropdownMenu.style.display = 'none';
-            }
-        });
-
-        container.appendChild(arrowBtn);
-        container.appendChild(dropdownMenu);
-
-        // 2. "Owned:" Label
-        const label = document.createElement('span');
-        label.textContent = 'Owned:';
-        label.style.cssText = `
-            font-weight: 700;
-            font-size: 11px;
-            color: #8f98a0;
-            margin-right: 2px;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-        `;
-        container.appendChild(label);
-
-        // 3. Store Badges / Icons
-        if (hasEpic) {
-            const epicGroup = document.createElement('span');
-            epicGroup.style.cssText = 'display: inline-flex; align-items: center; gap: 3px;';
-
-            const epicLink = document.createElement('a');
-            epicLink.href = getEpicSearchUrl(epicOwnedTitle || steamTitle);
-            epicLink.target = '_blank';
-            epicLink.rel = 'noopener noreferrer';
-            epicLink.title = `Owned version(s) on Epic Games Store:\n${formatOwnedVersions(epicMatches, epicOwnedTitle)}\nClick to search on Epic Games Store`;
-            epicLink.innerHTML = `
-                <div style="display: inline-flex; align-items: center; gap: 4px;">
-                    <svg width="11" height="13" viewBox="0 0 24 28" fill="none" style="display:block; flex-shrink: 0;">
-                        <path fill-rule="evenodd" clip-rule="evenodd" d="M12 0.5L1 4.5v17.2C1 26.5 12 28 12 28s11-1.5 11-6.3V4.5L12 0.5zm0 2.4l8.8 3.2v14.6c0 3.2-8.8 4.8-8.8 4.8s-8.8-1.6-8.8-4.8V6.1L12 2.9zm-5 5.5h10v2.4H10v2.2h6.5v2.4H10v2.3h7.2v2.4H7V8.4z" fill="#ffffff"/>
-                    </svg>
-                    <span style="font-weight: 800; font-size: 10.5px; color: #ffffff; letter-spacing: 0.5px; line-height: 1;">EPIC</span>
-                </div>
-            `;
-            epicLink.style.cssText = `
-                display: inline-flex;
-                align-items: center;
-                justify-content: center;
-                height: 20px;
-                padding: 0 6px;
-                background: #0074e4;
-                border: 1px solid #4aa3ff;
-                border-radius: 3px;
-                cursor: pointer;
-                text-decoration: none;
-                box-shadow: 0 1px 3px rgba(0,0,0,0.35);
-                transition: transform 0.1s ease, background 0.15s ease, border-color 0.15s ease;
-            `;
-            epicLink.addEventListener('mouseenter', function () {
-                epicLink.style.background = '#0062c4';
-                epicLink.style.borderColor = '#80bfff';
-                epicLink.style.transform = 'scale(1.05)';
-            });
-            epicLink.addEventListener('mouseleave', function () {
-                epicLink.style.background = '#0074e4';
-                epicLink.style.borderColor = '#4aa3ff';
-                epicLink.style.transform = 'scale(1)';
-            });
-            epicGroup.appendChild(epicLink);
-
-            if (epicMatches && epicMatches.length > 0) {
-                const epicInfoBtn = createEditionInfoIcon('epic', epicMatches);
-                if (epicInfoBtn) epicGroup.appendChild(epicInfoBtn);
-            }
-
-            container.appendChild(epicGroup);
-        }
-
-        if (hasGog) {
-            const gogGroup = document.createElement('span');
-            gogGroup.style.cssText = 'display: inline-flex; align-items: center; gap: 3px;';
-
-            const gogLink = document.createElement('a');
-            gogLink.href = getGogSearchUrl(gogOwnedTitle || steamTitle);
-            gogLink.target = '_blank';
-            gogLink.rel = 'noopener noreferrer';
-            gogLink.title = `Owned version(s) on GOG:\n${formatOwnedVersions(gogMatches, gogOwnedTitle)}\nClick to search on GOG`;
-            gogLink.innerHTML = `
-                <div style="display: inline-flex; align-items: center; gap: 4px;">
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" style="display:block; flex-shrink: 0;">
-                        <circle cx="12" cy="12" r="10" stroke="#ffffff" stroke-width="2.5"/>
-                        <circle cx="12" cy="12" r="4.5" fill="#ffffff"/>
-                    </svg>
-                    <span style="font-weight: 800; font-size: 10.5px; color: #ffffff; letter-spacing: 0.5px; line-height: 1;">GOG</span>
-                </div>
-            `;
-            gogLink.style.cssText = `
-                display: inline-flex;
-                align-items: center;
-                justify-content: center;
-                height: 20px;
-                padding: 0 6px;
-                background: #7a35d9;
-                border: 1px solid #b185e8;
-                border-radius: 3px;
-                cursor: pointer;
-                text-decoration: none;
-                box-shadow: 0 1px 3px rgba(0,0,0,0.35);
-                transition: transform 0.1s ease, background 0.15s ease, border-color 0.15s ease;
-            `;
-            gogLink.addEventListener('mouseenter', function () {
-                gogLink.style.background = '#6928c7';
-                gogLink.style.borderColor = '#d9baff';
-                gogLink.style.transform = 'scale(1.05)';
-            });
-            gogLink.addEventListener('mouseleave', function () {
-                gogLink.style.background = '#7a35d9';
-                gogLink.style.borderColor = '#b185e8';
-                gogLink.style.transform = 'scale(1)';
-            });
-            gogGroup.appendChild(gogLink);
-
-            if (gogMatches && gogMatches.length > 0) {
-                const gogInfoBtn = createEditionInfoIcon('gog', gogMatches);
-                if (gogInfoBtn) gogGroup.appendChild(gogInfoBtn);
-            }
-
-            container.appendChild(gogGroup);
-        }
-
-        if (hasAmazon) {
-            const amazonGroup = document.createElement('span');
-            amazonGroup.style.cssText = 'display:inline-flex;align-items:center;gap:3px;';
-            const amazonLink = document.createElement('a');
-            amazonLink.href = getAmazonGamesCollectionUrl() || '#';
-            amazonLink.target = '_blank';
-            amazonLink.rel = 'noopener noreferrer';
-            amazonLink.title = `Owned version(s) in your Amazon Games library:\n${formatOwnedVersions(amazonMatches, amazonOwnedTitle)}\nClick to open Amazon Games collection`;
-            amazonLink.textContent = 'AMAZON';
-            amazonLink.addEventListener('click', function (event) {
-                event.preventDefault();
-                openAmazonCollectionTab();
-            });
-            amazonLink.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;height:20px;padding:0 6px;background:#f0a42b;border:1px solid #ffd27a;border-radius:3px;color:#201407;font:800 10px Arial,sans-serif;letter-spacing:.4px;text-decoration:none;box-shadow:0 1px 3px rgba(0,0,0,.35);';
-            amazonGroup.appendChild(amazonLink);
-            if (amazonMatches.length > 0) {
-                const info = createEditionInfoIcon('amazon', amazonMatches);
-                if (info) amazonGroup.appendChild(info);
-            }
-            container.appendChild(amazonGroup);
-        }
-
-        // If not owned on both stores, display a single X
-        if (!hasAny) {
-            const notOwnedBadge = document.createElement('a');
-            notOwnedBadge.href = getEpicSearchUrl(steamTitle);
-            notOwnedBadge.target = '_blank';
-            notOwnedBadge.rel = 'noopener noreferrer';
-            notOwnedBadge.title = 'Not owned on Epic, GOG, or Amazon Games\nClick to search on Epic Games Store';
-            notOwnedBadge.textContent = '✕';
-            notOwnedBadge.style.cssText = `
-                display: inline-flex;
-                align-items: center;
-                justify-content: center;
-                height: 20px;
-                padding: 0 7px;
-                border-radius: 3px;
-                background: rgba(229, 115, 115, 0.18);
-                border: 1px solid rgba(229, 115, 115, 0.45);
-                color: #ff7676;
-                font-size: 11px;
-                font-weight: 900;
-                text-decoration: none;
-                cursor: pointer;
-                box-shadow: 0 1px 3px rgba(0,0,0,0.3);
-                transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
-            `;
-            notOwnedBadge.addEventListener('mouseenter', function () {
-                notOwnedBadge.style.background = 'rgba(229, 115, 115, 0.28)';
-                notOwnedBadge.style.borderColor = 'rgba(229, 115, 115, 0.7)';
-                notOwnedBadge.style.transform = 'scale(1.05)';
-            });
-            notOwnedBadge.addEventListener('mouseleave', function () {
-                notOwnedBadge.style.background = 'rgba(229, 115, 115, 0.18)';
-                notOwnedBadge.style.borderColor = 'rgba(229, 115, 115, 0.45)';
-                notOwnedBadge.style.transform = 'scale(1)';
-            });
-            container.appendChild(notOwnedBadge);
-        }
-
-        titleElement.appendChild(container);
-        return true;
-    }
-
     function checkGamePage() {
-        const steamTitle = captureOriginalSteamTitle();
-        if (!steamTitle) return;
-
-        const comparisonTitle = getComparisonTitle(steamTitle);
-
-        let epicMatches = [];
-        if (isEpicCacheValid()) {
-            epicMatches = findEpicOwnedMatches(comparisonTitle);
-        }
-
-        let gogMatches = [];
-        if (isGogCacheValid()) {
-            gogMatches = findGogOwnedMatches(comparisonTitle);
-        }
-
-        const amazonMatches = isAmazonCacheValid()
-            ? findAmazonOwnedMatches(comparisonTitle)
-            : [];
-
-        const epicOwnedTitle = epicMatches.length > 0 ? epicMatches[0].original : null;
-        const gogOwnedTitle = gogMatches.length > 0 ? gogMatches[0].original : null;
-        const amazonOwnedTitle = amazonMatches.length > 0 ? amazonMatches[0].original : null;
-
-        renderUnifiedOwnershipBox(steamTitle, epicOwnedTitle, gogOwnedTitle, epicMatches, gogMatches, amazonOwnedTitle, amazonMatches);
+        const title = captureOriginalSteamTitle();
+        const element = getSteamTitleElement();
+        if (title && element) renderStorePageOwnedIndicator(element, title);
     }
 
     function isSteamPopup(element) {
@@ -3053,7 +2883,7 @@
         const currentStore = getCurrentStorePlatform();
         return {
             steam: currentStore !== 'steam' && isSteamCacheValid() ? findSteamOwnedMatches(comparisonTitle) : [],
-            epic: currentStore !== 'epic' && isEpicCacheValid() ? findEpicOwnedMatches(comparisonTitle) : [],
+            epic: currentStore !== 'epic' ? findEpicOwnedMatches(comparisonTitle) : [],
             gog: currentStore !== 'gog' && isGogCacheValid() ? findGogOwnedMatches(comparisonTitle) : [],
             amazon: currentStore !== 'amazon' && isAmazonCacheValid() ? findAmazonOwnedMatches(comparisonTitle) : []
         };
@@ -3184,91 +3014,243 @@
         });
     }
 
+    // Shared menu for all product pages: explicit fonts, line height, padding and size
+    // prevent host storefront styles from squeezing or stretching the controls.
+    // A single, isolated set of sync controls, shared by every ownership panel.
+    // Shadow DOM prevents global storefront styles from changing button spacing.
+    function createOwnershipSyncMenu(embedded = false) {
+        const menu = document.createElement('div');
+        menu.className = 'ownership-shared-sync-menu';
+        menu.style.cssText = embedded
+            ? 'all:initial;display:block;width:100%;box-sizing:border-box;'
+            : 'all:initial;position:absolute;top:calc(100% + 6px);left:0;z-index:99999;display:none;width:272px;max-width:calc(100vw - 24px);box-sizing:border-box;';
+        const root = menu.attachShadow({ mode: 'open' });
+        const style = document.createElement('style');
+        style.textContent = [
+            ':host { font: 12px/1.4 Arial,sans-serif; color:#e1e8ee; letter-spacing:normal; text-transform:none; text-align:left; }',
+            '* { box-sizing:border-box; }',
+            '.sync-body { width:100%; font:12px/1.4 Arial,sans-serif; letter-spacing:normal; text-align:left; white-space:normal; }',
+            '.sync-body.popup { padding:10px; background:#1b2838; border:1px solid #4f6b7f; border-radius:5px; box-shadow:0 6px 18px #0009; }',
+            '.sync-heading { margin:2px 0 10px; color:#8f98a0; font:700 11px/1.4 Arial,sans-serif; letter-spacing:.5px; text-transform:uppercase; }',
+            '.sync-card { appearance:none; display:grid; grid-template-columns:minmax(0,1fr) 16px; align-items:center; gap:8px; width:100%; min-height:48px; margin:0 0 6px; padding:7px 8px; border:1px solid var(--card-border); border-radius:4px; background:var(--card-bg); color:var(--card-color); font:normal 12px/1.4 Arial,sans-serif; letter-spacing:normal; text-align:left; cursor:pointer; }',
+            '.sync-card:hover { filter:brightness(1.13); }',
+            '.sync-card:focus-visible, .sync-setting:focus-visible { outline:2px solid #a7d8ff; outline-offset:1px; }',
+            '.sync-text { display:flex; flex-direction:column; gap:2px; min-width:0; margin:0; padding:0; }',
+            '.sync-title { display:block; margin:0; padding:0; color:inherit; font:600 13px/1.35 Arial,sans-serif; letter-spacing:normal; }',
+            '.sync-detail { display:block; margin:0; padding:0; color:#a6b0ba; font:400 10.5px/1.35 Arial,sans-serif; letter-spacing:normal; }',
+            '.sync-icon { display:block; margin:0; padding:0; color:inherit; font:normal 14px/1 Arial,sans-serif; text-align:center; }',
+            '.sync-setting { appearance:none; display:block; width:100%; margin:0 0 6px; padding:2px 0; border:0; background:none; color:var(--setting-color); font:400 11px/1.4 Arial,sans-serif; letter-spacing:normal; text-align:left; text-decoration:underline; cursor:pointer; }',
+            '.sync-setting:last-child { margin-bottom:0; }'
+        ].join('\n');
+        const body = document.createElement('div');
+        body.className = 'sync-body' + (embedded ? '' : ' popup');
+        const heading = document.createElement('div');
+        heading.className = 'sync-heading';
+        heading.textContent = 'Sync to Database';
+        body.appendChild(heading);
+        root.append(style, body);
+        const updates = [];
+
+        function addCard(label, detail, color, background, border, iconText, action, tooltip) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'sync-card';
+            button.style.setProperty('--card-color', color);
+            button.style.setProperty('--card-bg', background);
+            button.style.setProperty('--card-border', border);
+            const text = document.createElement('span');
+            text.className = 'sync-text';
+            const title = document.createElement('span');
+            title.className = 'sync-title';
+            title.textContent = label;
+            const subtitle = document.createElement('span');
+            subtitle.className = 'sync-detail';
+            const icon = document.createElement('span');
+            icon.className = 'sync-icon';
+            icon.setAttribute('aria-hidden', 'true');
+            icon.textContent = iconText;
+            text.append(title, subtitle);
+            button.append(text, icon);
+            button.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); action(); });
+            body.appendChild(button);
+            updates.push(() => {
+                const next = detail();
+                if (subtitle.textContent !== next) subtitle.textContent = next;
+                if (tooltip) button.title = tooltip();
+            });
+        }
+        function addSetting(label, color, action) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'sync-setting';
+            button.style.setProperty('--setting-color', color);
+            const refreshLabel = () => {
+                const next = typeof label === 'function' ? label() : label;
+                if (button.textContent !== next) button.textContent = next;
+            };
+            updates.push(refreshLabel);
+            button.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); action(); });
+            body.appendChild(button);
+        }
+        const last = (getTime, getLibrary) => () => 'Last: ' + formatSyncDate(getTime()) + ' (' + getLibrary().length + ' games)';
+        addCard('Sync Steam library', last(getSteamSyncTime, getSteamLibrary), '#9bd8ff', '#1c2c39', '#45657d', '↻', () => startSteamLibrarySync(message => { menu._ownershipRefresh(); window.alert(message); }));
+        addSetting('Choose Steam sync method', '#9bd8ff', () => openSteamSyncSettingsDialog());
+        addCard('Update Epic Store', last(getEpicSyncTime, getEpicLibrary), '#67c1f5', '#213244', '#334d66', '↗', () => openDirectTab(EPIC_TRANSACTIONS_URL), () => 'Last purchase: ' + formatPurchaseDisplay(getEpicLastPurchase()));
+        addSetting('Sync Epic code redemptions', '#67c1f5', () => openDirectTab(EPIC_REDEMPTIONS_URL));
+        addCard('Update GOG Store', last(getGogSyncTime, getGogLibrary), '#c499f5', '#2a203b', '#4c376c', '↗', () => openDirectTab(GOG_LIBRARY_URL), () => 'Latest library title / order date: ' + formatPurchaseDisplay(getGogLastPurchase()));
+        addCard('Sync Amazon Games', last(getAmazonSyncTime, getAmazonLibrary), '#ffd27a', '#382a17', '#78551e', '↗', openAmazonCollectionTab);
+        addSetting(() => 'Change Amazon region (' + getAmazonRegionLabel() + ')', '#ffd27a', () => openAmazonRegionDialog());
+        if (!embedded) addSetting('Ownership settings', '#9bd8ff', openPageSettings);
+        menu._ownershipRefresh = () => updates.forEach(update => update());
+        menu._ownershipRefresh();
+        return menu;
+    }
+
     function createStorePageSyncDropdown() {
         const wrapper = document.createElement('span');
-        wrapper.style.cssText = 'position:relative;display:inline-flex;align-items:center;';
-
+        wrapper.style.cssText = 'position:relative;display:inline-flex;align-items:center;flex:none;letter-spacing:normal;';
         const button = document.createElement('button');
         button.type = 'button';
         button.title = 'Sync libraries and view sync timestamps';
         button.setAttribute('aria-label', button.title);
         button.setAttribute('aria-expanded', 'false');
-        button.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:1px solid rgba(120,145,170,.55);border-radius:3px;background:rgba(70,90,115,.18);color:#79a8d8;cursor:pointer;';
-        button.innerHTML = '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" style="display:block;"><path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-
-        const menu = document.createElement('div');
-        menu.style.cssText = 'position:absolute;top:26px;left:0;z-index:99999;display:none;min-width:250px;padding:8px 10px;border:1px solid #4f6b7f;border-radius:5px;background:#1b2838;box-shadow:0 6px 18px rgba(0,0,0,.6);color:#e1e8ee;font:12px Arial,sans-serif;text-align:left;';
-
-        const heading = document.createElement('div');
-        heading.textContent = 'Sync to Database';
-        heading.style.cssText = 'margin-bottom:6px;color:#8f98a0;font-size:11px;font-weight:bold;letter-spacing:.5px;text-transform:uppercase;';
-        menu.appendChild(heading);
-
-        const addLink = (label, detail, href, color, background, action) => {
-            const link = document.createElement('a');
-            link.href = href;
-            link.target = '_blank';
-            link.rel = 'noopener noreferrer';
-            link.style.cssText = `display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;padding:6px 8px;border:1px solid #334d66;border-radius:4px;background:${background};color:#fff;text-decoration:none;`;
-            const text = document.createElement('span');
-            const title = document.createElement('span');
-            title.textContent = label;
-            title.style.cssText = `display:block;color:${color};font-weight:600;`;
-            const subtitle = document.createElement('span');
-            subtitle.textContent = detail;
-            subtitle.style.cssText = 'display:block;margin-top:2px;color:#8f98a0;font-size:10px;';
-            text.append(title, subtitle);
-            const icon = document.createElement('span');
-            icon.textContent = '↗';
-            icon.style.cssText = `margin-left:6px;color:${color};font-size:14px;`;
-            link.append(text, icon);
-            if (action) link.addEventListener('click', event => {
-                event.preventDefault();
-                action();
-            });
-            menu.appendChild(link);
-        };
-
-        addLink('Sync Steam library', `Last: ${formatSyncDate(getSteamSyncTime())} (${getSteamLibrary().length} games)`, '#', '#9bd8ff', '#1c2c39', () => startSteamLibrarySync(message => window.alert(message)));
-        const configure = document.createElement('button');
-        configure.type = 'button';
-        configure.textContent = 'Choose Steam sync method';
-        configure.style.cssText = 'margin:0 0 6px;padding:2px 0;border:0;background:none;color:#9bd8ff;font:11px Arial,sans-serif;text-decoration:underline;cursor:pointer;';
-        configure.addEventListener('click', event => {
-            event.stopPropagation();
-            openSteamSyncSettingsDialog();
-        });
-        menu.appendChild(configure);
-        addLink('Update Epic Store', `Last: ${formatSyncDate(getEpicSyncTime())} (${getEpicLibrary().length} games)`, EPIC_TRANSACTIONS_URL, '#67c1f5', '#213244');
-        addLink('Update GOG Store', `Last: ${formatSyncDate(getGogSyncTime())} (${getGogLibrary().length} games)`, GOG_LIBRARY_URL, '#c499f5', '#2a203b');
-        addLink('Sync Amazon Games', `Last: ${formatSyncDate(getAmazonSyncTime())} (${getAmazonLibrary().length} games)`, getAmazonGamesCollectionUrl() || '#', '#ffd27a', '#382a17', openAmazonCollectionTab);
-        const region = document.createElement('button');
-        region.type = 'button';
-        region.textContent = `Change Amazon region (${getAmazonRegionLabel()})`;
-        region.style.cssText = 'margin-top:1px;padding:2px 0;border:0;background:none;color:#ffd27a;font:11px Arial,sans-serif;text-decoration:underline;cursor:pointer;';
-        region.addEventListener('click', event => {
-            event.stopPropagation();
-            openAmazonRegionDialog();
-        });
-        menu.appendChild(region);
-
+        button.style.cssText = 'all:initial;display:inline-flex !important;align-items:center !important;justify-content:center !important;box-sizing:border-box !important;width:20px !important;height:20px !important;padding:0 !important;margin:0 !important;border:1px solid rgba(120,145,170,.65) !important;border-radius:3px !important;background:rgba(70,90,115,.22) !important;cursor:pointer;flex:none;';
+        const chevron = document.createElement('span');
+        chevron.setAttribute('aria-hidden', 'true');
+        chevron.style.cssText = 'all:initial;display:block !important;visibility:visible !important;opacity:1 !important;box-sizing:border-box !important;width:7px !important;height:7px !important;flex:none !important;border:0 !important;border-right:2px solid #79a8d8 !important;border-bottom:2px solid #79a8d8 !important;transform:translateY(-2px) rotate(45deg) !important;';
+        button.appendChild(chevron);
+        const menu = createOwnershipSyncMenu();
         button.addEventListener('click', event => {
             event.preventDefault();
             event.stopPropagation();
             const open = menu.style.display !== 'block';
             menu.style.display = open ? 'block' : 'none';
             button.setAttribute('aria-expanded', String(open));
+            if (open) {
+                menu._ownershipRefresh();
+                menu.style.left = '0';
+                const rect = menu.getBoundingClientRect();
+                if (rect.right > window.innerWidth - 8) menu.style.left = Math.min(0, window.innerWidth - 8 - rect.right) + 'px';
+            }
         });
         menu.addEventListener('click', event => event.stopPropagation());
-        const closeMenu = () => {
-            menu.style.display = 'none';
-            button.setAttribute('aria-expanded', 'false');
-        };
+        const closeMenu = () => { menu.style.display = 'none'; button.setAttribute('aria-expanded', 'false'); };
         document.addEventListener('click', closeMenu);
         wrapper._steamStoreDropdownCleanup = () => document.removeEventListener('click', closeMenu);
-
         wrapper.append(button, menu);
         return wrapper;
+    }
+
+    // A visible, positive native ownership signal can confirm the current store
+    // even if its saved library is missing or outdated. Never interpret absence
+    // of an ownership control as proof that a game is not owned.
+    function hasNativeSteamOwnership() {
+        return [...document.querySelectorAll('.game_area_already_owned, .already_in_library, [data-testid*="in-library" i]')].some(element =>
+            redemptionVisible(element) && /\b(?:in (?:your |my )?(?:steam )?library|already own|already in your library)\b/i.test(element.textContent || '')
+        );
+    }
+
+    function hasNativeGogOwnership() {
+        return [...document.querySelectorAll('button, a, [role="button"], [class*="in-library" i], [class*="in_library" i], [data-testid*="library" i]')].some(element =>
+            redemptionVisible(element) && !element.closest('#steam-ownership-indicator, header, nav, footer') &&
+            [element.textContent, element.getAttribute('aria-label')].some(value => /^(?:in library|go to my library)$/i.test(String(value || '').replace(/\s+/g, ' ').trim()))
+        );
+    }
+
+    function getProductOwnershipMatches(title) {
+        const comparison = getComparisonTitle(title);
+        const matches = {
+            steam: findSteamOwnedMatches(comparison), epic: findEpicOwnedMatches(comparison),
+            gog: findGogOwnedMatches(comparison), amazon: findAmazonOwnedMatches(comparison)
+        };
+        let nativeStore = null;
+        if (isSteamPage() && hasNativeSteamOwnership()) nativeStore = 'steam';
+        else if (isEpicProductPage() && hasNativeEpicOwnership()) {
+            nativeStore = 'epic';
+            saveEpicSupplementalTitles([title]);
+        } else if (isGogPage() && isGogProductPage() && hasNativeGogOwnership()) nativeStore = 'gog';
+        if (nativeStore) {
+            const verified = { original: title, edition: detectEditionName(title, comparison), matchType: 'native' };
+            if (!matches[nativeStore].some(match => getLibraryKey(match.original) === getLibraryKey(title))) matches[nativeStore].unshift(verified);
+        }
+        return matches;
+    }
+
+    function getOwnershipCoverage() {
+        return [
+            ['Steam', isSteamCacheValid()], ['Epic', isEpicCacheValid()],
+            ['GOG', isGogCacheValid()], ['Amazon', isAmazonCacheValid()]
+        ].filter(([, valid]) => !valid).map(([name]) => name);
+    }
+
+    function createOwnershipStatusBadge() {
+        const missing = getOwnershipCoverage();
+        const needsSync = missing.length > 0;
+        const badge = document.createElement('span');
+        badge.className = 'ownership-status-badge';
+        badge.textContent = needsSync ? 'Sync needed' : 'Not owned';
+        badge.title = needsSync
+            ? 'No confirmed ownership match. Sync or update: ' + missing.join(', ') + '.'
+            : 'No matching title in your recently synced Steam, Epic, GOG or Amazon Games libraries.';
+        badge.setAttribute('aria-label', badge.title);
+        badge.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;min-height:20px;padding:0 7px;border-radius:3px;box-sizing:border-box;font:600 11px/1.3 Arial,sans-serif;white-space:nowrap;letter-spacing:normal;' +
+            (needsSync ? 'background:#f4d28c;color:#573900;border:1px solid #d5ab52;' : 'background:#d6dbe0;color:#46515b;border:1px solid #aeb8c1;');
+        return badge;
+    }
+
+    function getProductStoreSearchUrl(platform, title) {
+        if (platform === 'steam') return 'https://store.steampowered.com/search/?term=' + encodeURIComponent(title);
+        if (platform === 'epic') return getEpicSearchUrl(title);
+        if (platform === 'gog') return getGogSearchUrl(title);
+        if (platform === 'amazon') {
+            const base = getAmazonGamesCollectionUrl();
+            return base ? base + '#ownership-search=' + encodeURIComponent(title) : '';
+        }
+        return '';
+    }
+
+    function openProductStoreSearch(platform, title) {
+        const url = getProductStoreSearchUrl(platform, title);
+        if (url) openDirectTab(url);
+        else if (platform === 'amazon') openAmazonRegionDialog(origin => openDirectTab(origin + '/claims/my-collection#ownership-search=' + encodeURIComponent(title)));
+    }
+
+    function createProductStoreBadges(title, matches) {
+        const group = document.createElement('span');
+        group.className = 'steam-store-page-owned-badges';
+        group.style.cssText = 'display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;';
+        const stores = [
+            ['steam', 'Steam', '#66c0f4', '#163246'], ['epic', 'Epic', '#67d46a', '#153b25'],
+            ['gog', 'GOG', '#b690ef', '#281845'], ['amazon', 'Amazon', '#f0a42b', '#201407']
+        ];
+        for (const [platform, label, background, color] of stores) {
+            const owned = matches[platform] || [];
+            if (!owned.length) continue;
+            const searchTitle = owned[0].original || title;
+            const link = document.createElement('a');
+            link.href = getProductStoreSearchUrl(platform, searchTitle) || '#';
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.textContent = label;
+            const tooltip = createOwnershipBadgeTooltip(platform, owned, null, title);
+            link.title = 'Search ' + label + ' for ' + searchTitle + '\n' + tooltip;
+            link.setAttribute('aria-label', 'Search ' + label + ' for ' + searchTitle);
+            link.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:20px;padding:0 7px;border-radius:3px;background:' + background + ';border:1px solid ' + background + ';color:' + color + ';font:700 11px/1.3 Arial,sans-serif;text-decoration:none;letter-spacing:normal;white-space:nowrap;cursor:pointer;';
+            link.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); openProductStoreSearch(platform, searchTitle); });
+            group.appendChild(link);
+            // Separate edition information from the store search action.
+            if (owned.length > 1 || getEditionMatchWarning(title, owned)) {
+                const info = document.createElement('button');
+                info.type = 'button';
+                info.textContent = '?';
+                info.title = tooltip;
+                info.setAttribute('aria-label', 'View ' + label + ' edition details');
+                info.style.cssText = 'all:initial;display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;box-sizing:border-box;border:1px solid currentColor;border-radius:50%;color:inherit;font:700 10px/1 Arial,sans-serif;cursor:pointer;';
+                info.addEventListener('click', event => { event.stopPropagation(); toggleCardBadgeTooltip(info, tooltip); });
+                group.appendChild(info);
+            }
+        }
+        return group;
     }
 
     function renderStorePageOwnedIndicator(titleElement, title) {
@@ -3278,28 +3260,21 @@
             existing.querySelector(':scope > span')?._steamStoreDropdownCleanup?.();
             existing.remove();
         }
-
-        const matches = getCrossStoreMatches(title);
-        let group = createCrossStoreBadgeGroup(title, matches, 'steam-store-page-owned-badges');
-        if (!group) {
-            group = document.createElement('span');
-            group.className = 'steam-store-page-owned-badges';
-            const notOwnedBadge = document.createElement('span');
-            notOwnedBadge.textContent = '✕';
-            notOwnedBadge.title = 'No match found in your other synced store libraries.';
-            notOwnedBadge.setAttribute('aria-label', notOwnedBadge.title);
-            notOwnedBadge.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:20px;padding:0 6px;border:1px solid rgba(229,115,115,.45);border-radius:3px;background:rgba(229,115,115,.18);color:#d9534f;font:900 12px Arial,sans-serif;box-sizing:border-box;';
-            group.appendChild(notOwnedBadge);
-        }
-
+        const matches = getProductOwnershipMatches(title);
+        const group = createProductStoreBadges(title, matches);
+        const owned = group.children.length > 0;
+        if (!owned) group.appendChild(createOwnershipStatusBadge());
         const container = document.createElement('span');
         container.id = 'steam-ownership-indicator';
-        container.style.cssText = 'display:inline-flex;align-items:center;gap:6px;margin-left:12px;padding:3px 7px;border:1px solid rgba(90,70,115,.45);border-radius:4px;background:rgba(35,25,45,.12);vertical-align:middle;font:12px Arial,sans-serif;';
+        container.style.cssText = 'position:relative;display:inline-flex;align-items:center;gap:5px;margin-left:10px;padding:3px 6px;border:1px solid rgba(120,145,170,.55);border-radius:4px;background:rgba(70,90,115,.12);vertical-align:middle;font:12px/1.3 Arial,sans-serif;letter-spacing:normal;flex:none;z-index:100;';
         container.appendChild(createStorePageSyncDropdown());
-        const label = document.createElement('span');
-        label.textContent = 'Owned:';
-        label.style.cssText = 'font-weight:700;color:inherit;';
-        container.append(label, group);
+        if (owned && getPageSettings().showOwnedLabel) {
+            const label = document.createElement('span');
+            label.textContent = 'Owned:';
+            label.style.cssText = 'font:700 12px/1.3 Arial,sans-serif;color:inherit;letter-spacing:normal;white-space:nowrap;';
+            container.appendChild(label);
+        }
+        container.appendChild(group);
         titleElement.style.display = 'inline-flex';
         titleElement.style.alignItems = 'center';
         titleElement.style.flexWrap = 'wrap';
@@ -3334,6 +3309,14 @@
         } catch (_) {
             return cleanCardText(slug[1].replace(/[-_]/g, ' '));
         }
+    }
+
+    function hasNativeEpicOwnership() {
+        return [...document.querySelectorAll('button, [role="button"]')].some(element =>
+            redemptionVisible(element) && !element.closest('#steam-ownership-indicator') &&
+            (/^in library$/i.test(String(element.textContent || '').replace(/\s+/g, ' ').trim()) ||
+             /^in library$/i.test(String(element.getAttribute('aria-label') || '').trim()))
+        );
     }
 
     function scanStoreProductPage(platform) {
@@ -3519,7 +3502,7 @@
         if (!normalized) return;
 
         let epicMatches = [];
-        if (isEpicCacheValid()) {
+        if (isEpicCacheValid() || getEpicSupplementalLibrary().length) {
             epicMatches = findEpicOwnedMatches(normalized);
         }
 
@@ -3646,9 +3629,7 @@
         });
 
         const comparisonTitle = getComparisonTitle(title);
-        const epicMatches = isEpicCacheValid()
-            ? findEpicOwnedMatches(comparisonTitle)
-            : [];
+        const epicMatches = findEpicOwnedMatches(comparisonTitle);
         const steamMatches = isSteamCacheValid()
             ? findSteamOwnedMatches(comparisonTitle)
             : [];
@@ -3833,6 +3814,11 @@
     }
 
     function createEpicSyncUI() {
+        if (isEpicRedemptionsPage()) {
+            mountEpicRedemptionSync('ownership-epic-redemptions-panel', 'Epic ownership checker', saveEpicSupplementalTitles);
+            return;
+        }
+        document.getElementById('ownership-epic-redemptions-panel')?.remove();
         if (document.getElementById('steam-epic-sync-wrapper')) {
             return;
         }
@@ -4167,6 +4153,11 @@
         popup.appendChild(ownedInfo);
         popup.appendChild(lastPurchaseInfo);
         popup.appendChild(lastSyncInfo);
+        const redemptionLink = document.createElement('a');
+        redemptionLink.href = EPIC_REDEMPTIONS_URL;
+        redemptionLink.textContent = 'Sync code redemptions separately';
+        redemptionLink.style.cssText = 'display:block;margin:8px 0;color:#9bd8ff;font:12px/1.4 Arial,sans-serif;text-decoration:underline;';
+        popup.appendChild(redemptionLink);
         popup.appendChild(footerRow);
 
         wrapper.appendChild(triggerBtn);
@@ -4569,35 +4560,16 @@
         const launcher = document.createElement('button');
         launcher.id = 'steamgifts-ownership-launcher';
         launcher.type = 'button';
-        launcher.innerHTML = '<span class="sg-launcher-epic">EPIC</span><span class="sg-launcher-separator">/</span><span class="sg-launcher-gog">GOG</span>';
+        launcher.textContent = 'Game Ownership';
         document.body.appendChild(launcher);
         const panel = document.createElement('div');
         panel.id = 'steamgifts-ownership-panel';
         panel.classList.add('sg-panel-hidden');
-        panel.innerHTML = `
-            <div class="sg-panel-header"><span>Epic / GOG Ownership</span><button id="sg-panel-close" type="button">×</button></div>
-            <div class="sg-divider"></div>
-            <div class="sg-store">
-                <div class="sg-store-header"><span>Epic Games Store</span><span class="sg-badge epic">EPIC</span></div>
-                <div id="sg-epic-status" class="sg-status">—</div>
-                <div id="sg-epic-count" class="sg-count">—</div>
-                <div id="sg-epic-purchase" class="sg-purchase-info">—</div>
-                <div id="sg-epic-time" class="sg-time">—</div>
-                <button id="sg-open-epic-sync" class="sg-link-button epic" type="button">Open Epic Sync Page</button>
-            </div>
-            <div class="sg-divider"></div>
-            <div class="sg-store">
-                <div class="sg-store-header"><span>GOG.com</span><span class="sg-badge gog">GOG</span></div>
-                <div id="sg-gog-status" class="sg-status">—</div>
-                <div id="sg-gog-count" class="sg-count">—</div>
-                <div id="sg-gog-purchase" class="sg-purchase-info">—</div>
-                <div id="sg-gog-time" class="sg-time">—</div>
-                <button id="sg-open-gog-sync" class="sg-link-button gog" type="button">Open GOG Sync Page</button>
-            </div>
-            <div class="sg-divider"></div>
-            <button id="sg-refresh-markers" type="button" class="sg-link-button refresh">Refresh Markers</button>
-            <button id="sg-page-settings" type="button" class="sg-link-button refresh">Page Settings</button>
-        `;
+        panel.innerHTML = '<div class="sg-panel-header"><span>Game Ownership</span><button id="sg-panel-close" type="button" aria-label="Close">×</button></div><div class="sg-divider"></div>';
+        panel.appendChild(createOwnershipSyncMenu(true));
+        const controls = document.createElement('div');
+        controls.innerHTML = '<div class="sg-divider"></div><button id="sg-refresh-markers" type="button" class="sg-link-button refresh">Refresh Markers</button><button id="sg-page-settings" type="button" class="sg-link-button refresh">Page Settings</button>';
+        panel.appendChild(controls);
         document.body.appendChild(panel);
         function openPanel() {
             panel.classList.remove('sg-panel-hidden');
@@ -4605,14 +4577,12 @@
             updateSteamGiftsPanel();
         }
         launcher.addEventListener('click', openPanel);
-        panel.querySelector('#sg-open-gog-sync').addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); openDirectTab(GOG_LIBRARY_URL); });
-        panel.querySelector('#sg-open-epic-sync').addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); openDirectTab(EPIC_TRANSACTIONS_URL); });
         panel.querySelector('#sg-page-settings').addEventListener('click', openPageSettings);
-        document.getElementById('sg-panel-close').addEventListener('click', () => {
+        panel.querySelector('#sg-panel-close').addEventListener('click', () => {
             panel.classList.add('sg-panel-hidden');
             launcher.classList.remove('sg-launcher-hidden');
         });
-        document.getElementById('sg-refresh-markers').addEventListener('click', () => {
+        panel.querySelector('#sg-refresh-markers').addEventListener('click', () => {
             scanGiveaways();
             updateSteamGiftsPanel();
         });
@@ -4620,55 +4590,7 @@
     }
 
     function updateSteamGiftsPanel() {
-        const epicStatus = document.getElementById('sg-epic-status');
-        const epicCount = document.getElementById('sg-epic-count');
-        const epicPurchase = document.getElementById('sg-epic-purchase');
-        const epicTime = document.getElementById('sg-epic-time');
-
-        const gogStatus = document.getElementById('sg-gog-status');
-        const gogCount = document.getElementById('sg-gog-count');
-        const gogPurchase = document.getElementById('sg-gog-purchase');
-        const gogTime = document.getElementById('sg-gog-time');
-
-        if (!epicStatus || !gogStatus) return;
-
-        const epicLibrary = getEpicLibrary();
-        const epicSyncTime = getEpicSyncTime();
-        const epicLastPurchase = getEpicLastPurchase();
-
-        if (epicLibrary.length && epicSyncTime) {
-            const current = Date.now() - epicSyncTime <= CACHE_DURATION;
-            epicStatus.textContent = current ? '✓ Loaded' : 'Needs updating';
-            epicStatus.className = current ? 'sg-status loaded' : 'sg-status old';
-            epicCount.textContent = `${epicLibrary.length} titles`;
-            if (epicPurchase) epicPurchase.textContent = `Last purchase: ${formatPurchaseDisplay(epicLastPurchase)}`;
-            epicTime.textContent = `Updated: ${formatSyncDate(epicSyncTime)}`;
-        } else {
-            epicStatus.textContent = 'Not synced';
-            epicStatus.className = 'sg-status none';
-            epicCount.textContent = 'No library loaded';
-            if (epicPurchase) epicPurchase.textContent = '';
-            epicTime.textContent = '';
-        }
-
-        const gogLibrary = getGogLibrary();
-        const gogSyncTime = getGogSyncTime();
-        const gogLastPurchase = getGogLastPurchase();
-
-        if (gogLibrary.length && gogSyncTime) {
-            const current = Date.now() - gogSyncTime <= CACHE_DURATION;
-            gogStatus.textContent = current ? '✓ Loaded' : 'Needs updating';
-            gogStatus.className = current ? 'sg-status loaded' : 'sg-status old';
-            gogCount.textContent = `${gogLibrary.length} titles`;
-            if (gogPurchase) gogPurchase.textContent = `Latest library title / order date: ${formatPurchaseDisplay(gogLastPurchase)}`;
-            gogTime.textContent = `Updated: ${formatSyncDate(gogSyncTime)}`;
-        } else {
-            gogStatus.textContent = 'Not synced';
-            gogStatus.className = 'sg-status none';
-            gogCount.textContent = 'No library loaded';
-            if (gogPurchase) gogPurchase.textContent = '';
-            gogTime.textContent = '';
-        }
+        document.querySelector('#steamgifts-ownership-panel .ownership-shared-sync-menu')?._ownershipRefresh?.();
     }
 
     function getGiveaways() {
@@ -4826,7 +4748,7 @@
         const initEpic = function () {
             createEpicSyncUI();
             const observer = new MutationObserver(function () {
-                if (!document.getElementById('steam-epic-sync-wrapper')) {
+                if (isEpicRedemptionsPage() || !document.getElementById('steam-epic-sync-wrapper') || document.getElementById('ownership-epic-redemptions-panel')) {
                     createEpicSyncUI();
                 }
             });
@@ -4920,6 +4842,11 @@
         }
 
         observeSteamCards();
+        if (/^\/app\/\d+(?:\/|$)/.test(location.pathname)) {
+            setTimeout(checkGamePage, 1200);
+            setTimeout(checkGamePage, 3500);
+            window.addEventListener('focus', checkGamePage);
+        }
     } else if (isGgDealsPage()) {
         if (document.body) {
             observeGgDealsPage();
